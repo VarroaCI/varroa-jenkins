@@ -3205,6 +3205,42 @@ export interface TenantCell {
   warning?: { reason: string; message: string };
 }
 
+/** The state of the secrets engine of a tenant's cluster. "off" and "no_answer" are for a member cluster. */
+export type SecretsEngineState = "ready" | "locked" | "not_ready" | "off" | "no_answer";
+
+/** The newest read of one credential. A read for a forge call names no job. */
+export interface TenantSecretUse {
+  at: string;
+  jobPath?: string;
+  buildNumber?: number;
+  /** The run of the build. Absent when the store holds no such run and when the caller may not read it. */
+  runId?: string;
+}
+
+/** The newest refusal of one credential, with the text of its reason. */
+export interface TenantSecretRefusal extends TenantSecretUse {
+  reason: string;
+  text: string;
+}
+
+/** One credential that a tenant declares for the secrets engine. */
+export interface TenantSecretStatus {
+  id: string;
+  kind: string;
+  use: "pipeline" | "agentTask";
+  /** False when the engine settings do not accept the reference. Only the state "ready" shows that the check ran. */
+  referenceValid: boolean;
+  lastUse?: TenantSecretUse;
+  lastRefusal?: TenantSecretRefusal;
+}
+
+/** The answer of GET /pipelines/{tenant}/secrets. An empty list with "off" or "no_answer" does not say that the tenant declares none. */
+export interface TenantSecretsView {
+  engine: SecretsEngineState;
+  cluster: string;
+  credentials: TenantSecretStatus[];
+}
+
 /**
  * One member of the tenant, with that member's own four load counts. The
  * counts apply the same grant narrowing the top-level counts apply, and no

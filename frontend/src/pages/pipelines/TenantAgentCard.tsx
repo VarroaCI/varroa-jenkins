@@ -9,21 +9,37 @@ import { Card } from "../../components/Card";
 import { Link } from "react-router-dom";
 import styles from "./TenantAgentCard.module.css";
 
-/** TenantAgentCard renders the Tenant agent summary of one tenant. */
-export default function TenantAgentCard({ tenant }: { tenant: string }) {
+/**
+ * useTenantAgent reads the accepted Tenant agent of tenant. The card and the link
+ * share one request. The result is undefined with no agent, or with no read right.
+ */
+function useTenantAgent(tenant: string) {
   const agent = useQuery({
     queryKey: ["tenant-agent", tenant],
     queryFn: () => getTenantAgent(tenant),
     retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 2,
   });
-  if (agent.error instanceof ApiError && agent.error.status === 404) return null;
-  if (!agent.data) return null;
-  const ta = agent.data;
+  if (agent.error instanceof ApiError && agent.error.status === 404) return undefined;
+  return agent.data;
+}
+
+const agentHref = (tenant: string) => `/pipelines/${encodeURIComponent(tenant)}/agent`;
+
+/** TenantAgentLink opens the Tenant agent page. It shows under the rules of the card. */
+export function TenantAgentLink({ tenant, className }: { tenant: string; className?: string }) {
+  if (!useTenantAgent(tenant)) return null;
+  return <Link className={className} to={agentHref(tenant)}>Tenant agent</Link>;
+}
+
+/** TenantAgentCard renders the Tenant agent summary of one tenant. */
+export default function TenantAgentCard({ tenant }: { tenant: string }) {
+  const ta = useTenantAgent(tenant);
+  if (!ta) return null;
   const last = ta.status.lastSession;
   return (
     <Card
       title="Tenant agent"
-      headerRight={<Link to={`/pipelines/${encodeURIComponent(tenant)}/agent`}>Open</Link>}
+      headerRight={<Link to={agentHref(tenant)}>Open</Link>}
     >
       <dl className={styles.facts}>
         <dt>Enabled</dt>

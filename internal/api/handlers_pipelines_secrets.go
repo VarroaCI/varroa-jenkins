@@ -44,6 +44,9 @@ type secretUseJSON struct {
 	At          time.Time `json:"at"`
 	JobPath     string    `json:"jobPath,omitempty"`
 	BuildNumber int64     `json:"buildNumber,omitempty"`
+	// RunID names the run of the build. It is absent when the store no longer holds
+	// the run, and when the caller may not read it.
+	RunID string `json:"runId,omitempty"`
 }
 
 type secretRefusalJSON struct {
@@ -109,12 +112,12 @@ func (s *Server) TenantSecrets(ctx context.Context, claims *auth.Claims, tenant,
 	for _, d := range declared.Declarations {
 		c := tenantCredentialJSON{ID: d.ID, Kind: d.Kind, Use: d.Use, ReferenceValid: d.ReferenceValid}
 		if e := s.readableSecretEvent(claims, uses[d.ID].Read); e != nil {
-			use := secretUse(ref, e)
+			use := s.secretUse(claims, ref, e, uses[d.ID].ReadRun)
 			c.LastUse = &use
 		}
 		if e := s.readableSecretEvent(claims, uses[d.ID].Refused); e != nil {
 			reason, text := secretRefusalText(e)
-			c.LastRefusal = &secretRefusalJSON{secretUseJSON: secretUse(ref, e), Reason: reason, Text: text}
+			c.LastRefusal = &secretRefusalJSON{secretUseJSON: s.secretUse(claims, ref, e, uses[d.ID].RefusedRun), Reason: reason, Text: text}
 		}
 		body.Credentials = append(body.Credentials, c)
 	}
@@ -171,10 +174,15 @@ func (s *Server) readableSecretEvent(claims *auth.Claims, e *activity.Event) *ac
 	return e
 }
 
-func secretUse(ref TenantRef, e *activity.Event) secretUseJSON {
+// secretUse returns the answer fields of e. The run read check decides runId,
+// because a caller can read an event of a run that the run fence refuses.
+func (s *Server) secretUse(claims *auth.Claims, ref TenantRef, e *activity.Event, run *recordstore.SecretRun) secretUseJSON {
 	use := secretUseJSON{At: e.Timestamp, BuildNumber: e.BuildNumber}
 	if e.ItemPath != ref.Tenant {
 		use.JobPath = e.ItemPath
+	}
+	if run != nil && s.canReadRun(claims, e.Tenant, e.ItemPath, run.CreatedAt) {
+		use.RunID = run.RunID
 	}
 	return use
 }

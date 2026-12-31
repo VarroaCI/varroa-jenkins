@@ -38,6 +38,8 @@ func init() {
 type secretUsesReader struct {
 	recordstore.Reader
 	events []activity.Event
+	// runs maps a build number to its stored run.
+	runs map[int64]*recordstore.SecretRun
 }
 
 func (r *secretUsesReader) ListSecretUses(_ context.Context, q recordstore.SecretUseQuery) (recordstore.SecretUses, error) {
@@ -50,10 +52,10 @@ func (r *secretUsesReader) ListSecretUses(_ context.Context, q recordstore.Secre
 		use, kept := uses[e.SecretName], &e
 		if e.Type == activity.SecretReadType {
 			if use.Read == nil || use.Read.Timestamp.Before(e.Timestamp) {
-				use.Read = kept
+				use.Read, use.ReadRun = kept, r.runs[e.BuildNumber]
 			}
 		} else if use.Refused == nil || use.Refused.Timestamp.Before(e.Timestamp) {
-			use.Refused = kept
+			use.Refused, use.RefusedRun = kept, r.runs[e.BuildNumber]
 		}
 		uses[e.SecretName] = use
 	}
@@ -171,7 +173,7 @@ func TestTenantSecrets(t *testing.T) {
 	if key.LastUse == nil || key.LastUse.JobPath != "payments/release" || key.LastUse.BuildNumber != 7 || !key.LastUse.At.Equal(now) {
 		t.Errorf("lastUse = %+v, want build 7 of payments/release", key.LastUse)
 	}
-	want := secretRefusalJSON{secretUseJSON{now, "payments/deploy", 4}, "LoginRefused", "The engine refuses the role for this build. The rule on ref does not match."}
+	want := secretRefusalJSON{secretUseJSON{At: now, JobPath: "payments/deploy", BuildNumber: 4}, "LoginRefused", "The engine refuses the role for this build. The rule on ref does not match."}
 	if key.LastRefusal == nil || *key.LastRefusal != want {
 		t.Errorf("lastRefusal = %+v, want %+v", key.LastRefusal, want)
 	}
@@ -211,6 +213,39 @@ func TestTenantSecrets(t *testing.T) {
 		if use != c.build || refusal != c.lastRefusalOf {
 			t.Errorf("%s: last use build %d, last refusal build %d; want %d, %d", name, use, refusal, c.build, c.lastRefusalOf)
 		}
+	}
+}
+
+// TestTenantSecretsRunID covers the scenario "A use names the run of its build": the
+// run read check decides the field, and a run that is gone gives none.
+func TestTenantSecretsRunID(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	deps := tenantSecretsDeps(tenantCellAuthorizer([]string{tenantCellTenant}, nil), testSecretsEngine(true, true, "EngineReady"),
+		secretEvent(activity.SecretReadType, "deploy", 3, now, "", ""),
+		secretEvent(activity.SecretRefusedType, "deploy", 4, now, "ReadRefused", ""))
+	reader := deps.RecordStore.(*secretUsesReader)
+	born := now.Add(-time.Hour)
+	deps.Authorizer.SetMemberTenantClock(fakeMemberClock{tenantCellTenant: born})
+	var raw string
+	runIDs := func(runs map[int64]*recordstore.SecretRun) (use, refusal string) {
+		reader.runs = runs
+		rec, body := getTenantSecrets(t, deps, tenantCellTenant, "")
+		if rec.Code != http.StatusOK || body.Credentials[0].LastUse == nil || body.Credentials[0].LastRefusal == nil {
+			t.Fatalf("status %d, body %s; want one use and one refusal", rec.Code, rec.Body)
+		}
+		matchSchema(t, rec, "TenantSecretsView")
+		raw = rec.Body.String()
+		return body.Credentials[0].LastUse.RunID, body.Credentials[0].LastRefusal.RunID
+	}
+	if use, refusal := runIDs(map[int64]*recordstore.SecretRun{3: {RunID: "run-3", CreatedAt: now}, 4: {RunID: "run-4", CreatedAt: now}}); use != "run-3" || refusal != "run-4" {
+		t.Errorf("run ids = %q, %q; want run-3, run-4", use, refusal)
+	}
+	// Run 3 began before the present Tenant object, and run 4 is gone.
+	if use, refusal := runIDs(map[int64]*recordstore.SecretRun{3: {RunID: "run-3", CreatedAt: born.Add(-time.Hour)}}); use != "" || refusal != "" {
+		t.Errorf("run ids = %q, %q; want none", use, refusal)
+	}
+	if strings.Contains(raw, `"runId"`) {
+		t.Errorf("body %s; want no key runId", raw)
 	}
 }
 
@@ -371,7 +406,7 @@ func TestSecretRefusalText(t *testing.T) {
 			t.Errorf("%s %q: %q, %q; want %q, %q", c.reason, c.message, reason, text, c.wantReason, c.wantText)
 		}
 	}
-	use := secretUse(TenantRef{Tenant: "payments"}, &activity.Event{ItemPath: "payments"})
+	use := NewServer(&Dependencies{}).secretUse(nil, TenantRef{Tenant: "payments"}, &activity.Event{ItemPath: "payments"}, nil)
 	if use.JobPath != "" {
 		t.Errorf("a read of no job names the job %q", use.JobPath)
 	}

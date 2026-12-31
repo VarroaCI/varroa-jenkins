@@ -77,6 +77,7 @@ A brood operation row of a cluster where no operator received the request carrie
 - `lastRefusal` has the same fields by the same rule, a `reason`, and a `text` with the cause.
 - Both show only events that you can read in the activity feed. They end with the activity retention.
 - The query `job` limits both to one job and the jobs below it, such as its branches.
+- Both can have a `runId`, the run of the build. It is absent when the run is deleted or when you may not read it.
 
 For exhaustive schemas, examples, and media types, defer to the OpenAPI document rather than duplicating it here.
 

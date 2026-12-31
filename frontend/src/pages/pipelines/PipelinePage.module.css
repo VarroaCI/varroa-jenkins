@@ -11,6 +11,13 @@
   max-width: 1080px;
 }
 
+/* The parts of the Overview tab. They keep the gap of the page. */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
 @keyframes fade {
   from { opacity: 0; transform: translateY(8px); }
   to   { opacity: 1; transform: none; }

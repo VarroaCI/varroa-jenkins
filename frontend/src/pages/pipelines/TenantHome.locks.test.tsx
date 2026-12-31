@@ -56,7 +56,7 @@ function frame(type: "run" | "stage" | "lock"): RunEvent {
 
 /** renderPage returns repaint, which re-renders the page so it reads the
  * stream state the test just set. */
-function renderPage(route = "/pipelines/payments") {
+function renderPage(route = "/pipelines/payments?tab=locks") {
   const queryClient = createTestQueryClient();
   const tree = () => (
     <MemoryRouter initialEntries={[route]}>
@@ -84,7 +84,7 @@ beforeEach(() => {
   mockListFleetLocks.mockResolvedValue({ items: [] });
 });
 
-describe("TenantHome — the Locks card", () => {
+describe("TenantHome — the Locks tab", () => {
   it("shows a held row's own run link", async () => {
     mockListFleetLocks.mockResolvedValue({
       items: [

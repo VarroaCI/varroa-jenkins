@@ -10300,6 +10300,9 @@ type ComponentsSchemasTenantSecretRefusal struct {
 	// Reason The reason, such as LoginRefused.
 	Reason string `json:"reason"`
 
+	// RunId The run of the build. It is absent when the record store no longer holds the run, and when the caller may not read it.
+	RunId *string `json:"runId,omitempty"`
+
 	// Text The text of the reason for a person.
 	Text string `json:"text"`
 }
@@ -10331,6 +10334,9 @@ type ComponentsSchemasTenantSecretUse struct {
 	At          time.Time `json:"at"`
 	BuildNumber *int64    `json:"buildNumber,omitempty"`
 	JobPath     *string   `json:"jobPath,omitempty"`
+
+	// RunId The run of the build. It is absent when the record store no longer holds the run, and when the caller may not read it.
+	RunId *string `json:"runId,omitempty"`
 }
 
 // ComponentsSchemasTenantSecrets spec.pipelines.secrets. The declarations of the tenant for the secrets engine. A declaration holds a reference and no value. A tenant pipelines admin may write it. While the secrets engine is off, a write that changes it answers 400.

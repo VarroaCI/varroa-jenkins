@@ -9,7 +9,7 @@ import { ForbiddenPage, GenericErrorPage, NotFoundPage, RecordStoreDisabledPage,
 import { formatDuration } from "./JobTree";
 import JobBreadcrumbs from "./JobBreadcrumbs";
 import { relativeJob, testCaseTitle } from "./pageTitles";
-import type { TestCaseLinkState } from "./jobPath";
+import { lastPathSegment, type TestCaseLinkState } from "./jobPath";
 import styles from "./TestCaseHistory.module.css";
 
 /**
@@ -26,22 +26,6 @@ function caseTitle(state: unknown, caseKey: string): { className?: string; name:
 }
 
 /**
- * caseKeyFromPath reads the case key from the last segment of the raw URL
- * path, decoded once. The router's own param is not safe here: it turns
- * every "%2F" in a segment into "/", and a case key half can hold "%2F".
- */
-export function caseKeyFromPath(pathname: string): string | undefined {
-  const segments = pathname.split("/").filter((s) => s !== "");
-  const last = segments[segments.length - 1];
-  if (!last) return undefined;
-  try {
-    return decodeURIComponent(last);
-  } catch {
-    return undefined;
-  }
-}
-
-/**
  * TestCaseHistory lists the recent outcomes of one test case of one job,
  * newest first, in the order the response carries them. It shows no rate,
  * no trend, and no chart.
@@ -49,7 +33,7 @@ export function caseKeyFromPath(pathname: string): string | undefined {
 export default function TestCaseHistory() {
   const { tenant, job, case: caseParam } = useParams<{ tenant: string; job: string; case: string }>();
   const location = useLocation();
-  const caseKey = caseParam ? (caseKeyFromPath(location.pathname) ?? caseParam) : undefined;
+  const caseKey = caseParam ? (lastPathSegment(location.pathname) ?? caseParam) : undefined;
 
   const history = useQuery({
     queryKey: ["testCaseHistory", tenant, job, caseKey],

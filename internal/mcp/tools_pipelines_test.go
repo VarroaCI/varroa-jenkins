@@ -1359,6 +1359,7 @@ func (secretUsesReader) ListSecretUses(_ context.Context, q recordstore.SecretUs
 	}
 	return recordstore.SecretUses{"deploy-key": {
 		Read: event(activity.SecretReadType, 3, ""), Refused: event(activity.SecretRefusedType, 4, "ReadRefused"),
+		RefusedRun: &recordstore.SecretRun{RunID: "run-4", CreatedAt: time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)},
 	}}, nil
 }
 
@@ -1400,8 +1401,8 @@ func TestListTenantSecrets(t *testing.T) {
 		t.Errorf("tool = %v, route = %d %v; want one answer", tool, rec.Code, route)
 	}
 	text := toolText(tr) + string(tr.StructuredContent)
-	if strings.Contains(text, "hidden") || !strings.Contains(text, "The engine refuses the path for this role.") {
-		t.Errorf("the answer holds a reference or lacks the text of the refusal: %s", text)
+	if strings.Contains(text, "hidden") || !strings.Contains(text, "The engine refuses the path for this role.") || !strings.Contains(text, "run-4") {
+		t.Errorf("the answer holds a reference, or lacks the text or the run of the refusal: %s", text)
 	}
 	if class, _ := datashare.ClassOf("list_tenant_secrets"); class != datashare.ClassMetadata {
 		t.Error("list_tenant_secrets is not in the class metadata")

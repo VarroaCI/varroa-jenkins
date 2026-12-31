@@ -263,6 +263,17 @@ The operator of the cluster that holds the tenant reads the declared credential 
 
 The [activity feed](observability.md#use-activity-history) gets `secret.read` and `secret.refused` events with the role, the job, and the build. It holds one event for each role and result of a run. A read of the operator names the credential, one time in an hour for each result. A refused key of a model provider gives one `secret.refused` event in an hour, only from the BFF. The runner writes a line in its log. The feed can lose an event when the bus is down. **The audit log of the engine is the complete record.**
 
+### The dashboard
+
+The tab **Secrets** of a tenant page shows the engine state of its cluster and each [declaration](../config/pipeline-secrets.md#see-the-state-on-the-dashboard). It needs read access to the tenant.
+
+| Text | What to do |
+|---|---|
+| The secrets engine is locked. | Unseal the engine. The page follows in about one minute. |
+| The secrets engine is not ready. | Read the conditions of the `SecretsEngine` object. `Ready` and `IdentityReady` must both be `True`. |
+| The cluster has no secrets engine. | Turn the feature on in that member cluster, and check that its `SecretsEngine` object exists. |
+| The cluster does not answer. | Check the operator of that member cluster and its connection. |
+
 ### The state of a build
 
 The stored state of a build holds a reference in place of each value. When a script copies a value into that state, or when Jenkins restarts, Varroa [stores nothing more of the build](../config/pipeline-secrets.md#a-copy-that-stops-the-stored-state).

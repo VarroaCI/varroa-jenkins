@@ -17,9 +17,9 @@ the lock, and a second run waits for it. See
 [Cross-tenant pipelines](../config/cross-tenant-pipelines.md) for the lock name form, the three
 lock states, and the timeout budget.
 
-The **Locks** card on the tenant home lists the locks your tenant holds and the locks its runs wait
+The **Locks** tab of the tenant home lists the locks your tenant holds and the locks its runs wait
 on. A row names the lock, the state, the holder, and the time since the wait or the acquisition
-started. The card reads the locks again on a `lock` event, at most once every two seconds. It
+started. The tab reads the locks again on a `lock` event, at most once every two seconds. It
 shows no queue position.
 
 An operator opens `/locks` to list every lock of every cluster and tenant. That page needs

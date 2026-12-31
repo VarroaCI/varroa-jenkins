@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useParams, useNavigate, useSearchParams, Link } from "react-router-dom";
+import { useLocation, useParams, useNavigate, useSearchParams, Link } from "react-router-dom";
 import { NotesCard } from "./NotesCard";
 import { TargetApprovalsCard } from "../../components/assistant/TargetApprovalsCard";
 import { useOptionalAuth } from "../../context/AuthContext";
@@ -10,9 +10,11 @@ import { useEventStream } from "../../hooks/useEventStream";
 import { useFrameQueue } from "../../hooks/useFrameQueue";
 import { ForbiddenPage, GenericErrorPage, NotFoundPage, RecordStoreDisabledPage, RecordStoreUnreachablePage } from "../../components/RecoveryState";
 import { Card } from "../../components/Card";
+import { Tabs, tabPanelProps } from "../../components/Tabs";
+import { countedTab } from "../../components/countedTab";
 import { usePermissions, canAccessTenantPipeline } from "../../hooks/usePermissions";
 import { age } from "../../components/activityTimeline.util";
-import { stripTenantFolder } from "./jobPath";
+import { lastPathSegment, stripTenantFolder } from "./jobPath";
 import { jobTitle, relativeJob } from "./pageTitles";
 import { FilterBar, FilterSelect, SearchBox, type FilterOption } from "../../components/FilterBar";
 import JobBreadcrumbs from "./JobBreadcrumbs";
@@ -43,7 +45,12 @@ import type {
   PipelineDefinition,
   JobDeclaredBy,
 } from "../../types";
+import { SecretsTab, useTenantSecrets } from "./SecretsTab";
+import { credentialsKnown, groupSecrets } from "./tenantSecrets";
 import styles from "./PipelinePage.module.css";
+
+/** TABS_ID links each tab to its panel. */
+const TABS_ID = "job";
 
 const enc = (s: string) => encodeURIComponent(s);
 
@@ -261,7 +268,9 @@ function renderSourceInputRow(declaredBy: JobDeclaredBy) {
 }
 
 export default function PipelinePage() {
-  const { tenant, job } = useParams<{ tenant: string; job: string }>();
+  const { tenant, job: jobParam } = useParams<{ tenant: string; job: string }>();
+  const { pathname } = useLocation();
+  const job = jobParam ? (lastPathSegment(pathname) ?? jobParam) : undefined;
   const viewer = useOptionalAuth()?.user?.subject ?? "";
   const navigate = useNavigate();
   const { data: permissions } = usePermissions();
@@ -408,6 +417,8 @@ export default function PipelinePage() {
     if (refetchJob) invalidateJob();
   }, [runTick, job, invalidateRuns, invalidateJob]);
 
+  const secrets = useTenantSecrets(tenant ?? "", jobQuery.data?.tenantFolder, job);
+
   if (jobQuery.isLoading) {
     return (
       <div className={styles.page}>
@@ -441,6 +452,16 @@ export default function PipelinePage() {
   // in the Defined by card, so the card is omitted.
   const showDefinedBy = !(branchContainer && !definition && !jobDetail.template);
 
+  const secretsView = secrets.query.isError ? undefined : secrets.query.data;
+  const showSecrets = secrets.on && searchParams.get("tab") === "secrets";
+  const selectTab = (id: string) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("tab", id);
+      return next;
+    });
+  };
+
   return (
     <div className={styles.page}>
       <div className={styles.pageHead}>
@@ -461,9 +482,32 @@ export default function PipelinePage() {
         </p>
       )}
 
-      <NotesCard mode="job" tenant={tenant ?? ""} job={job ?? ""} />
-
+      <div>
+      {/* With no Secrets tab the page has one part, so it shows no tab row. */}
+      {secrets.on && (
+        <Tabs
+          tabs={[
+            { id: "overview", label: "Overview" },
+            countedTab({
+              id: "secrets", label: "Secrets", noun: ["credential", "credentials"],
+              count: secretsView && credentialsKnown(secretsView) ? secretsView.credentials.length : undefined,
+              problems: secretsView && groupSecrets(secretsView).count, failed: secrets.query.isError,
+            }),
+          ]}
+          activeTab={showSecrets ? "secrets" : "overview"}
+          onSelect={selectTab}
+          idBase={TABS_ID}
+          ariaLabel="Parts of the job"
+        />
+      )}
+      {showSecrets ? (
+        <div {...tabPanelProps(TABS_ID, "secrets")}>
+          <SecretsTab query={secrets.query} tenant={tenant!} tenantFolder={jobDetail.tenantFolder} job={jobDetail.jobPath} />
+        </div>
+      ) : (
+      <div {...(secrets.on ? tabPanelProps(TABS_ID, "overview") : {})} className={styles.panel}>
       <TargetApprovalsCard kind="job" targetRef={`${tenant}/${job}`} viewer={viewer} />
+      <NotesCard mode="job" tenant={tenant ?? ""} job={job ?? ""} />
 
       {!branchContainer && (
       <section aria-label="Build health" className={styles.row}>
@@ -702,6 +746,10 @@ export default function PipelinePage() {
           </div>
         </Card>
       )}
+
+      </div>
+      )}
+      </div>
 
       {drawerOpen && (
         <RunDrawer

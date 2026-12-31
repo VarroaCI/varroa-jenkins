@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getTenant, getTenantCell, listFleetLocks, listPipelines, listRunners, tenantRunStreamUrl } from "../../api/client";
 import type { TenantEntry } from "../../api/client";
 import { ApiError, isRecordStoreUnreachable } from "../../hooks/useApi";
-import { canAccessTenantPipeline, usePermissions } from "../../hooks/usePermissions";
+import { canAccessTenantPipeline, canDoGlobal, usePermissions } from "../../hooks/usePermissions";
 import { useAssistant } from "../../components/assistant/AssistantProvider";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { useEventStream } from "../../hooks/useEventStream";
@@ -17,8 +17,10 @@ import {
   RecordStoreUnreachablePage,
 } from "../../components/RecoveryState";
 import { Button } from "../../components/Button";
-import { Card } from "../../components/Card";
+import { Tabs, tabDomId, tabPanelProps } from "../../components/Tabs";
+import { countedTab } from "../../components/countedTab";
 import { age } from "../../components/activityTimeline.util";
+import { useFeatures } from "../../context/FeaturesContext";
 import { useClusters, coreOf } from "../../hooks/useClusters";
 import { controllerRoute } from "../../routing";
 import { holderOf, holdsLock } from "../../lib/fleetLocks";
@@ -27,16 +29,38 @@ import type { FleetLock, RunNotification, RunnerEntry, RunningRun, TenantCell } 
 import JobTree, { formatDuration } from "./JobTree";
 import { breakablePath } from "./breakablePath";
 import TenantCellCard, { CELL_STATE_LABELS } from "./TenantCellCard";
-import TenantAgentCard from "./TenantAgentCard";
-import TenantTasksCard from "./TenantTasksCard";
+import TenantAgentCard, { TenantAgentLink } from "./TenantAgentCard";
+import TenantTasksCard, { useTenantTasks } from "./TenantTasksCard";
+import { NeedsAttention } from "./NeedsAttention";
+import { SectionCard } from "./SectionCard";
+import { SecretsTab, useTenantSecrets } from "./SecretsTab";
+import { credentialsKnown, groupSecrets } from "./tenantSecrets";
+import {
+  lockProblems, placementProblems, runnerProblems, secretProblems, taskProblems, type HomeTab,
+} from "./tenantProblems";
 import ProposePipelineCard from "./ProposePipelineCard";
 import { buildJobTree, defaultOpenPaths, visibleRows } from "./jobTree";
-import { tenantTitle } from "./pageTitles";
+import { relativeJob, tenantTitle } from "./pageTitles";
 import styles from "./TenantHome.module.css";
 
 /** DEFAULT_OPEN_LEVELS is how many folder levels a first load unfolds. The
  * value counts levels, so two means node depth 0 and node depth 1. */
 const DEFAULT_OPEN_LEVELS = 2;
+
+/** MANY_JOBS is the number of jobs above which a first load keeps each folder
+ * closed. Two open levels of such a tenant fill more than one screen. */
+const MANY_JOBS = 30;
+
+/** PART_TITLES names the card of each part that needs a cell. */
+const PART_TITLES: Record<Exclude<HomeTab, "tasks">, string> = {
+  pipelines: "Pipelines",
+  secrets: "Secrets",
+  locks: "Locks",
+  runners: "Runners",
+};
+
+/** TABS_ID links each tab to its panel. */
+const TABS_ID = "tenant-home";
 
 /** RUN_EVENT_WINDOW_MS bounds the tenant read to one request per window. One
  * build writes in bursts, and one read answers every event of a burst. */
@@ -115,36 +139,44 @@ function CellMeta({ cell, coreName }: { cell: TenantCell; coreName?: string }) {
 }
 
 /**
- * RunningTile renders one Running now tile. The stage line names the run's
- * stage in progress. A run that has started no stage reads "Starting", and
- * a run that has not started reads "Queued".
+ * RunningRow renders one build of Running now. The stage names the run's stage
+ * in progress. A run that has started no stage reads "Starting", and a run that
+ * has not started reads "Queued".
  */
-function RunningTile({ tenant, run }: { tenant: string; run: RunningRun }) {
+function RunningRow({ tenant, folder, run }: { tenant: string; folder: string; run: RunningRun }) {
   const started = run.startedAt ?? run.queuedAt;
   const elapsedMs = started ? Date.now() - Date.parse(started) : 0;
   const pct = run.typicalDurationMs
     ? Math.max(0, Math.min(100, (elapsedMs / run.typicalDurationMs) * 100))
     : 0;
   return (
-    <Link to={runHref(tenant, run.jobPath, run.runId)} className={styles.tile}>
-      <div className={styles.tileHead}>
-        <span className={styles.tileJob}>{run.jobPath}</span>
-        <span className={styles.tileBuild}>{run.buildNumber ? `#${run.buildNumber}` : "Queued"}</span>
-      </div>
-      <div className={styles.tileStage}>{run.currentStage ?? (run.startedAt ? "Starting" : "Queued")}</div>
-      <div className={styles.tileMeta}>
-        <span>{run.branch ?? "—"}</span>
-        <span>{run.scmRevision ? run.scmRevision.slice(0, 7) : "—"}</span>
-      </div>
-      {run.changeSummary && <div className={styles.tileCommitMsg}>{run.changeSummary}</div>}
-      <div className={styles.progressTrack}>
-        <div className={styles.progressFill} style={{ width: `${pct}%` }} />
-      </div>
-      <div className={styles.tileTimes}>
-        <span>{started ? age(started) : "queued"}</span>
-        <span>usual {formatDuration(run.typicalDurationMs)}</span>
-      </div>
-    </Link>
+    <li>
+      <Link to={runHref(tenant, run.jobPath, run.runId)} className={styles.run}>
+        <span className={styles.runMain}>
+          <span className={styles.runHead}>
+            <span className={styles.runJob}>{relativeJob(folder, run.jobPath)}</span>
+            <span className={styles.runBuild}>{run.buildNumber ? `#${run.buildNumber}` : "Queued"}</span>
+          </span>
+          {run.changeSummary && <span className={styles.runCommitMsg}>{run.changeSummary}</span>}
+        </span>
+        <span className={styles.runMain}>
+          <span className={styles.runStage}>{run.currentStage ?? (run.startedAt ? "Starting" : "Queued")}</span>
+          <span className={styles.runMeta}>
+            <span>{run.branch ?? "—"}</span>
+            <span>{run.scmRevision ? run.scmRevision.slice(0, 7) : "—"}</span>
+          </span>
+        </span>
+        <span className={styles.runMain}>
+          <span className={styles.progressTrack}>
+            <span className={styles.progressFill} style={{ width: `${pct}%` }} />
+          </span>
+          <span className={styles.runTimes}>
+            <span>{started ? age(started) : "queued"}</span>
+            <span>usual {formatDuration(run.typicalDurationMs)}</span>
+          </span>
+        </span>
+      </Link>
+    </li>
   );
 }
 
@@ -289,7 +321,7 @@ export default function TenantHome() {
     };
   }, [tenant]);
   useEffect(() => {
-    // A run frame and a stage frame both change a tile, and a run's first
+    // A run frame and a stage frame both change a running row, and a run's first
     // stage row can land after the frame that started the run. A lock
     // frame changes a lock row. The page reads its lists once per window: a
     // frame outside the window reads at once, and a frame inside it arms
@@ -319,10 +351,14 @@ export default function TenantHome() {
     }, waitMs);
   }, [lastEvent]);
 
+  // The server answers an empty list to a reader without this right, so the page
+  // would say that the tenant has no runner.
+  const { data: permissions } = usePermissions();
+  const canRunners = canDoGlobal(permissions, "runners", "read");
   const runnersQuery = useQuery({
     queryKey: ["runners", tenant],
     queryFn: () => listRunners(tenant!),
-    enabled: mainReady,
+    enabled: mainReady && canRunners,
   });
   // The tenant stream carries a lock frame for this tenant's own locks only.
   // A lock under this tenant's prefix that another tenant's run holds
@@ -356,21 +392,29 @@ export default function TenantHome() {
   // included, names the whole fold set. Only a URL carrying none at all
   // falls back to the default, so a caller who folds everything writes
   // "?open=" and the page obeys it.
+  //
+  // The first answer of a tenant decides the default once, so a job that a
+  // later read adds never closes the folders under the reader.
+  const jobCount = tree.reduce((sum, node) => sum + node.jobCount, 0);
+  const foldRef = useRef<{ tenant?: string; closed: boolean } | null>(null);
+  if (data && foldRef.current?.tenant !== tenant) {
+    foldRef.current = { tenant, closed: jobCount > MANY_JOBS };
+  }
+  const openLevels = foldRef.current?.closed ? 0 : DEFAULT_OPEN_LEVELS;
   const openPaths = useMemo(() => {
     if (searchParams.has("open")) {
       return new Set(searchParams.getAll("open").filter((value) => value !== ""));
     }
-    return new Set(defaultOpenPaths(tree, DEFAULT_OPEN_LEVELS));
-  }, [searchParams, tree]);
+    return new Set(defaultOpenPaths(tree, openLevels));
+  }, [searchParams, tree, openLevels]);
 
   const rows = useMemo(() => visibleRows(tree, openPaths), [tree, openPaths]);
   const assistant = useAssistant();
-  const perms = usePermissions(assistant.available);
   // The proposal card shows on a placed pipelines tenant with no job, to a
   // writer, when the assistant is available.
   const showPropose =
     rows.length === 0 && data?.tenantFolder === tenant && assistant.available &&
-    canAccessTenantPipeline(perms.data, tenant!, "write", "");
+    canAccessTenantPipeline(permissions, tenant!, "write", "");
 
   const lockItems = useMemo(() => locksQuery.data?.items ?? [], [locksQuery.data]);
 
@@ -393,6 +437,10 @@ export default function TenantHome() {
     }
     setSearchParams(params, { replace: true });
   };
+
+  const secretsFeature = useFeatures().secretsEngine;
+  const secrets = useTenantSecrets(tenant!, data?.tenantFolder);
+  const tasks = useTenantTasks(tenant!);
 
   useDocumentTitle(tenant ? tenantTitle(tenant) : null);
 
@@ -447,6 +495,7 @@ export default function TenantHome() {
           {cellQuery.data.state !== "unplaced" && <CellMeta cell={cellQuery.data} coreName={core?.name} />}
         </div>
       )}
+      <TenantAgentLink tenant={tenant!} className={styles.agentLink} />
     </div>
   );
 
@@ -459,9 +508,82 @@ export default function TenantHome() {
     </div>
   );
 
-  // The card is outside the disclosure, because it names a run that waits for a
-  // person and it holds the only link to the task list.
-  const tasksCard = <TenantTasksCard tenant={tenant!} />;
+  // A failed read keeps the last data of React Query. The tab then says that the
+  // read failed, so its count and its problems leave the page too. The same is true
+  // for a part whose tab the page no longer shows.
+  const folder = data?.tenantFolder ?? "";
+  const secretsView = !secrets.on || secrets.query.isError ? undefined : secrets.query.data;
+  const locks = locksQuery.isError ? undefined : locksQuery.data?.items;
+  const runners = !canRunners || runnersQuery.isError ? undefined : runnersQuery.data;
+  const found = {
+    secrets: secretProblems(secretsView, folder),
+    tasks: taskProblems(tasks.items ?? []),
+    runners: runnerProblems(runners ?? []),
+    locks: lockProblems(locks ?? [], folder, locksQuery.dataUpdatedAt),
+  };
+  const problems = [
+    ...placementProblems(cellQuery.isError ? undefined : cellQuery.data),
+    ...found.secrets, ...found.tasks, ...found.runners, ...found.locks,
+  ];
+
+  const tabs = [
+    countedTab({ id: "pipelines", label: "Pipelines", count: data && jobCount, noun: ["job", "jobs"] }),
+    ...(tasks.on
+      ? [countedTab({
+          id: "tasks", label: "Agent tasks", count: tasks.items?.length, noun: ["task", "tasks"],
+          problems: found.tasks.length, failed: tasks.failed,
+        })]
+      : []),
+    // A Tenant that waits for a cell keeps the tab, so the row does not change when the cell comes.
+    ...(secrets.on || (waiting && secretsFeature)
+      ? [countedTab({
+          id: "secrets", label: "Secrets", noun: ["credential", "credentials"],
+          count: secretsView && credentialsKnown(secretsView) ? secretsView.credentials.length : undefined,
+          problems: secretsView && groupSecrets(secretsView).count, failed: secrets.query.isError,
+        })]
+      : []),
+    countedTab({
+      id: "locks", label: "Locks", count: locks && new Set(locks.map((row) => row.name)).size, noun: ["lock", "locks"],
+      problems: found.locks.length, failed: locksQuery.isError,
+    }),
+    ...(canRunners
+      ? [countedTab({
+          id: "runners", label: "Runners", count: runners?.length, noun: ["runner", "runners"],
+          problems: found.runners.length, failed: runnersQuery.isError,
+        })]
+      : []),
+  ];
+  // An address can name a tab that this tenant does not show. The page then shows
+  // the first tab and leaves the address, because a slow read can still add the tab.
+  const asked = searchParams.get("tab");
+  const activeTab = (tabs.some((t) => t.id === asked) ? asked : "pipelines") as HomeTab;
+  const selectTab = (id: string) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("tab", id);
+      return next;
+    });
+  };
+  const tabHref = (id: HomeTab) => {
+    const next = new URLSearchParams(searchParams);
+    next.set("tab", id);
+    return `?${next.toString()}`;
+  };
+
+  /** frame puts the panel of the active tab below the parts that each tab shares. */
+  const frame = (panel: ReactNode) => (
+    <div className={styles.page}>
+      {pageHead}
+      {cellDisclosure}
+      <NeedsAttention
+        problems={problems}
+        tabHref={tabHref}
+        onOpen={(id) => document.getElementById(tabDomId(TABS_ID, id))?.focus()}
+      />
+      <Tabs tabs={tabs} activeTab={activeTab} onSelect={selectTab} idBase={TABS_ID} ariaLabel="Parts of the tenant" />
+      <div {...tabPanelProps(TABS_ID, activeTab)} className={styles.panel}>{panel}</div>
+    </div>
+  );
 
   if (mainNotFound) {
     if (tenantProbe.isLoading) {
@@ -472,18 +594,19 @@ export default function TenantHome() {
       );
     }
     if (waiting) {
-      return (
-        <div className={styles.page}>
-          {pageHead}
-          {cellDisclosure}
-          {tasksCard}
-          <div className={styles.empty}>
-            <div>This tenant has no cell yet.</div>
-            <div className={styles.emptyNote}>
-              Select the status above for the reason.
+      return frame(
+        activeTab === "tasks" ? (
+          <TenantTasksCard tenant={tenant!} />
+        ) : (
+          <SectionCard title={PART_TITLES[activeTab]}>
+            <div className={styles.empty}>
+              <div>This tenant has no cell yet.</div>
+              <div className={styles.emptyNote}>
+                Select the status above for the reason.
+              </div>
             </div>
-          </div>
-        </div>
+          </SectionCard>
+        ),
       );
     }
     // The Tenant read answers only to a caller who can read the Tenant, so a
@@ -495,36 +618,34 @@ export default function TenantHome() {
   if (error) return <GenericErrorPage />;
   if (!data) return <NotFoundPage />;
 
-  return (
-    <div className={styles.page}>
-      {pageHead}
-      {cellDisclosure}
-      {tasksCard}
+  const pipelinesPanel = (
+    <>
+      <SectionCard title="Running now">
+        {data.truncated && (
+          <p className={styles.truncatedNote}>
+            Some running builds are not listed.
+          </p>
+        )}
+        {data.runningNow.length === 0 ? (
+          <div className={styles.emptyLine}>Nothing is running.</div>
+        ) : (
+          <ul className={styles.runs}>
+            {data.runningNow.map((run) => (
+              <RunningRow key={run.runId} tenant={tenant!} folder={folder} run={run} />
+            ))}
+          </ul>
+        )}
+      </SectionCard>
 
-      <div className={styles.sectionTitle}>Running now</div>
-      {data.truncated && (
-        <p className={styles.truncatedNote}>
-          Some running builds are not listed.
-        </p>
-      )}
-      {data.runningNow.length === 0 ? (
-        <div className={styles.emptyLine}>Nothing is running.</div>
-      ) : (
-        <div className={styles.tileGrid}>
-          {data.runningNow.map((run) => (
-            <RunningTile key={run.runId} tenant={tenant!} run={run} />
-          ))}
-        </div>
-      )}
-
-      <div className={styles.sectionTitle}>Pipelines</div>
-      {rows.length === 0 ? (
-        <div className={styles.empty}>
-          {showPropose ? <ProposePipelineCard tenant={tenant!} /> : <div>No pipelines yet.</div>}
-          <div className={styles.emptyNote}>This list shows only the jobs your access covers.</div>
-        </div>
-      ) : (
-        <Card>
+      {/* The proposal card is a peer of the other cards, so no card holds it. */}
+      {showPropose && <ProposePipelineCard tenant={tenant!} />}
+      <SectionCard title="Pipelines">
+        {rows.length === 0 ? (
+          <div className={styles.empty}>
+            <div>No pipelines yet.</div>
+            <div className={styles.emptyNote}>This list shows only the jobs your access covers.</div>
+          </div>
+        ) : (
           <div className={styles.tableScroll}>
             <table className={styles.jobsTable}>
               <thead>
@@ -541,7 +662,7 @@ export default function TenantHome() {
               <tbody>
                 <JobTree
                   tenant={tenant!}
-                  folder={data?.tenantFolder ?? ""}
+                  folder={folder}
                   rows={rows}
                   openPaths={openPaths}
                   onToggle={toggleFold}
@@ -549,10 +670,13 @@ export default function TenantHome() {
               </tbody>
             </table>
           </div>
-        </Card>
-      )}
+        )}
+      </SectionCard>
+    </>
+  );
 
-      <div className={styles.sectionTitle}>Locks</div>
+  const locksPanel = (
+    <SectionCard title="Locks">
       {locksQuery.isLoading ? (
         <div className={styles.emptyLine}>Loading locks…</div>
       ) : isRecordStoreUnreachable(locksQuery.error) ? (
@@ -567,28 +691,29 @@ export default function TenantHome() {
       ) : lockItems.length === 0 ? (
         <div className={styles.emptyLine}>The tenant holds no lock and waits on none.</div>
       ) : (
-        <Card>
-          <div className={styles.tableScroll}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th>Lock</th>
-                  <th>State</th>
-                  <th>Holder</th>
-                  <th>Since</th>
-                </tr>
-              </thead>
-              <tbody>
-                {lockItems.map((row) => (
-                  <LockRow key={`${row.name}/${row.runId}`} items={lockItems} row={row} />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+        <div className={styles.tableScroll}>
+          <table className={styles.table}>
+            <thead>
+              <tr>
+                <th>Lock</th>
+                <th>State</th>
+                <th>Holder</th>
+                <th>Since</th>
+              </tr>
+            </thead>
+            <tbody>
+              {lockItems.map((row) => (
+                <LockRow key={`${row.name}/${row.runId}`} items={lockItems} row={row} />
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
+    </SectionCard>
+  );
 
-      <div className={styles.sectionTitle}>Runners</div>
+  const runnersPanel = (
+    <SectionCard title="Runners">
       {runnersQuery.isLoading ? (
         <div className={styles.emptyLine}>Loading runners…</div>
       ) : runnersQuery.isError ? (
@@ -596,28 +721,35 @@ export default function TenantHome() {
       ) : !runnersQuery.data || runnersQuery.data.length === 0 ? (
         <div className={styles.emptyLine}>No runners. An operator registers a Runner for this tenant.</div>
       ) : (
-        <Card>
-          <div className={styles.tableScroll}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Launcher</th>
-                  <th>Labels</th>
-                  <th>Cell</th>
-                  <th>Connected</th>
-                  <th>Last seen</th>
-                </tr>
-              </thead>
-              <tbody>
-                {runnersQuery.data.map((item) => (
-                  <RunnerRow key={item.name} item={item} />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+        <div className={styles.tableScroll}>
+          <table className={styles.table}>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Launcher</th>
+                <th>Labels</th>
+                <th>Cell</th>
+                <th>Connected</th>
+                <th>Last seen</th>
+              </tr>
+            </thead>
+            <tbody>
+              {runnersQuery.data.map((item) => (
+                <RunnerRow key={item.name} item={item} />
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
-    </div>
+    </SectionCard>
   );
+
+  const panels: Record<HomeTab, ReactNode> = {
+    pipelines: pipelinesPanel,
+    tasks: <TenantTasksCard tenant={tenant!} />,
+    secrets: <SecretsTab query={secrets.query} tenant={tenant!} tenantFolder={folder} />,
+    locks: locksPanel,
+    runners: runnersPanel,
+  };
+  return frame(panels[activeTab]);
 }

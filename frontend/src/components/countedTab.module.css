@@ -1,0 +1,26 @@
+.count {
+  color: var(--text-2);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.mark, .failed {
+  display: inline-flex;
+  gap: 0.3em;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--bad-soft);
+  color: var(--bad-text);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.failed {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+@media (max-width: 639.98px) {
+  .count, .word { display: none; }
+  .mark, .failed { padding: 1px 6px; }
+}

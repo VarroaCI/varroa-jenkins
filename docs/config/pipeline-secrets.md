@@ -283,6 +283,20 @@ Varroa stores what a script gives it. Do not put a value into one of these place
 | A parameter | `build` or `varroa.build` with the value in `params` |
 | The log, in another form | `echo` of a reversed or cut value |
 
+## See the state on the dashboard
+
+The tab **Secrets** of the tenant page lists each declaration, its last use, and its last refusal. The tab of a job page shows the uses of that job and of the jobs below it. A link opens the build while Varroa keeps its record.
+
+The problems come first:
+
+| Mark | Meaning |
+|---|---|
+| Refused | The newest read failed. The text gives the cause. The mark goes away at the next good read. |
+| Reference not valid | The engine settings do not accept the reference, also before the first build. The mark shows only while the engine is ready. Correct the engine name, the role, or the path. |
+| Engine locked, Engine not ready, or No answer | Tell an administrator. |
+
+**No use on record** means that the activity feed holds no read that you may see. The tab shows no role and no path. It lists no role that a `varroa.withSecrets` block names, because such a role has no declaration.
+
 ## Who read a secret
 
 The activity feed shows `secret.read` and `secret.refused` with the name of the role or the id of the credential, the job, and the build. One build gives one event for each role and result, also in a loop, and at most 128 events while the mite holds its count. A restart of the mite, or thousands of events of other builds, can remove the count. The build can then give 128 more events. A read for a forge call names no job and no build. A read for an agent task names the task. The feed holds no path and no value. The audit log of the engine is the complete record.

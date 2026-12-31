@@ -8193,6 +8193,11 @@ TenantSecretUse:
     buildNumber:
       type: integer
       format: int64
+    runId:
+      type: string
+      description: >-
+        The run of the build. It is absent when the record store no longer holds
+        the run, and when the caller may not read it.
   additionalProperties: false
 
 TenantSecretRefusal:
@@ -8210,6 +8215,11 @@ TenantSecretRefusal:
     buildNumber:
       type: integer
       format: int64
+    runId:
+      type: string
+      description: >-
+        The run of the build. It is absent when the record store no longer holds
+        the run, and when the caller may not read it.
     reason:
       type: string
       description: The reason, such as LoginRefused.
