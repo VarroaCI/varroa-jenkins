@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/types"
@@ -138,7 +139,25 @@ func Key(runID, stepID string, attempt int) string {
 }
 
 // Actor returns the name of a run that starts or cancels a task run.
-func Actor(tenant, runID string) string { return "run:" + tenant + "/" + runID }
+func Actor(tenant, runID string) string { return actorPrefix + tenant + "/" + runID }
+
+// actorPrefix starts each name of a run.
+const actorPrefix = "run:"
+
+// ParseActor returns the tenant and the run id of a name that Actor made. It answers
+// false for each other name.
+func ParseActor(actor string) (tenant, runID string, ok bool) {
+	rest, ok := strings.CutPrefix(actor, actorPrefix)
+	if !ok {
+		return "", "", false
+	}
+	// A run id holds no slash, and a tenant can.
+	i := strings.LastIndexByte(rest, '/')
+	if i < 1 || i == len(rest)-1 {
+		return "", "", false
+	}
+	return rest[:i], rest[i+1:], true
+}
 
 // ErrIncomplete means that an ask has no value for a part that it must hold.
 var ErrIncomplete = errors.New("the ask is not complete")

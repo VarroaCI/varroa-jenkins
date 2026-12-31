@@ -109,6 +109,22 @@ export interface AssistantSessionContext {
   inputs?: Record<string, unknown>;
 }
 
+/** The build that started a run of an agent task. A caller who may not read the build gets tenant alone. */
+export interface StartedBy {
+  tenant: string;
+  job?: string;
+  runId?: string;
+  buildNumber?: number;
+  /** The build page. Absent when the server has no dashboard address. */
+  url?: string;
+  /** The ref and the commit are absent when the run does not check out the revision of the build. */
+  ref?: string;
+  commit?: string;
+}
+
+/** A person, run:<tenant> for a build that the caller may not read, or the build. */
+export type TaskActor = string | StartedBy;
+
 /** One assistant session. */
 export interface AssistantSession {
   id: string;
@@ -118,6 +134,10 @@ export interface AssistantSession {
   cluster: string;
   trigger: string;
   context: AssistantSessionContext;
+  /** Only a run of an agent task that a build started holds it. */
+  startedBy?: StartedBy;
+  /** Only a cancelled run of an agent task holds it. */
+  cancelledBy?: TaskActor;
   /** The first user message as one line of plain text, at most 120 characters. Empty when the session has no user message. */
   firstMessage: string;
   provider: string;
@@ -150,7 +170,7 @@ export interface AssistantApproval {
   state: AssistantApprovalState;
   requestedAt: string;
   expiresAt: string;
-  resolvedBy: string | null;
+  resolvedBy: TaskActor | null;
   resolvedAt: string | null;
   reason: string | null;
   /** The tool result text. Null until the approval runs, and null when withheld. */

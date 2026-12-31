@@ -1,7 +1,7 @@
 // Types of the agent task routes. An agent task is an AgentTask object that runs
 // a command of a tenant image in a sandbox for one pipelines Tenant. The BFF
 // writes these shapes; api/openapi/components/schemas.yaml is the contract.
-import type { AssistantSessionState, AssistantSkipReason, DataSharingLevel, StreamErrorCode } from "./assistant";
+import type { AssistantSessionState, AssistantSkipReason, DataSharingLevel, StartedBy, StreamErrorCode, TaskActor } from "./assistant";
 
 /** One condition of an AgentTask. */
 export interface AgentTaskCondition {
@@ -127,6 +127,9 @@ export interface AgentTaskRun {
   pullRequestNumber?: number;
   /** The cause of a run that changes an open pull request. Absent for each other run. */
   followUp?: { cause: string; round?: number; head?: string };
+  /** The build that started the run. Absent for each other run. */
+  startedBy?: StartedBy;
+  cancelledBy?: TaskActor;
 }
 
 export interface AgentTaskRunList {

@@ -173,6 +173,14 @@ func (t *timeoutStore) ErrorCodes(ctx context.Context, ids []uuid.UUID) (map[uui
 	return v0, classify(ctx, err)
 }
 
+// DeniedBy bounds the inner call with the per-call deadline.
+func (t *timeoutStore) DeniedBy(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, err := t.inner.DeniedBy(ctx, ids)
+	return v0, classify(ctx, err)
+}
+
 // CreateApprovals bounds the inner call with the per-call deadline.
 func (t *timeoutStore) CreateApprovals(ctx context.Context, sessionID uuid.UUID, owner string, approvals []agent.Approval, events []agent.EventInput) ([]agent.Approval, []agent.Event, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)

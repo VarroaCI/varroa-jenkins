@@ -107,20 +107,21 @@ write access to the job. The `dismiss_run_note` tool takes `run` and `note` and 
 tenants own, hold, or wait on, with the same rows
 `GET /pipelines/{tenant}/locks` answers.
 
-The `proceed_run_input` tool answers a paused input step of a run. It takes
+`proceed_run_input` answers a paused input step of a run. It takes
 `run`, `input`, and an optional `parameters` object of name to string value.
-The `abort_run_input` tool rejects that step, and takes `run` and `input`. An
+`abort_run_input` rejects that step, and takes `run` and `input`. An
 agent reads the run's `inputs` array with `get_run` first. Both tools answer
-that the request was sent, so the agent reads the run again for the outcome.
+before the outcome, so the agent reads the run again.
 
-The `cancel_run` tool takes `run` and cancels a queued or running build, as
+`cancel_run` takes `run` and cancels a queued or running build, as
 `POST /runs/{run}/cancel` does. It needs write access to the job, and it
-answers that the request was sent. A run that already ended gives no tool
-error. `get_run` then shows the refused cancel in `commandRefusal`. When the
-cancel stops the build, `get_run` names the caller in `cancelledBy`. A queued
-run ends at once with the result `ABORTED` and no build number.
+answers that the request was sent. An ended run gives no tool error, and
+`get_run` shows the refused cancel in `commandRefusal`. When the cancel stops
+the build, `get_run` names the caller in `cancelledBy`. A queued run ends at
+once with the result `ABORTED` and no build number. `agentTasks` of `get_run`
+holds [the task runs of the build](agent-task-runs.md#a-run-that-a-build-starts).
 
-The `get_job_health` tool takes `tenant` and `job`. It returns the job's `health`, which is the
+`get_job_health` takes `tenant` and `job`. It returns the job's `health`, which is the
 same object the job page shows, and its `trend`, the job's finished runs newest first. Health counts
 the last ten finished runs: SUCCESS passes, and FAILURE, UNSTABLE, and ABORTED fail. INTERRUPTED and
 NOT_BUILT do not count. The `trend` carries each run's duration and suite counters when it recorded

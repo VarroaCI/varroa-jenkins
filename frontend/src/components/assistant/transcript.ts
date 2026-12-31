@@ -1,7 +1,8 @@
 // The transcript reducer of the assistant drawer. It folds stream frames into
 // rows. A frame whose seq is at or below the last seq is a replay, and it
 // changes nothing.
-import type { AssistantFrame, AssistantSessionState } from "../../types/assistant";
+import type { AssistantFrame, AssistantSessionState, TaskActor } from "../../types/assistant";
+import { actorText } from "./labels";
 
 /** ApprovalView is the approval the drawer shows beside a tool call. */
 export interface ApprovalView {
@@ -161,7 +162,7 @@ export function applyEvent(model: TranscriptModel, frame: AssistantFrame): Trans
           approval: {
             ...call.approval,
             state,
-            resolvedBy: str(d.resolved_by) || undefined,
+            resolvedBy: d.resolved_by ? actorText(d.resolved_by as TaskActor) : undefined,
             resolvedAt: createdAt,
           },
         };

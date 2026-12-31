@@ -309,6 +309,15 @@ describe("the page of one run", () => {
     expect(container.querySelector("img")).toBeNull();
   });
 
+  it("names the build that denied the approval", async () => {
+    renderTask({
+      query,
+      runs: [createAgentTaskRun({ state: "cancelled", endedAt: "2026-12-20T10:05:00Z" })],
+      approvals: [createTaskApproval({ state: "denied", resolvedBy: { tenant: "payments", job: "payments/deploy", runId: "r1", buildNumber: 41 } })],
+    });
+    expect(await screen.findByText("Denied by the build payments/deploy #41")).toBeInTheDocument();
+  });
+
   it("shows the approval of a follow-up of a run that a refused push ended", async () => {
     renderTask({
       query,

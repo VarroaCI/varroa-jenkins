@@ -6,6 +6,7 @@ import { Card } from "../Card";
 import { useAssistant } from "./AssistantProvider";
 import { ApprovalRow } from "./ApprovalRow";
 import type { ApprovalRun } from "./approvalHint";
+import { actorText } from "./labels";
 import type { ApprovalView } from "./transcript";
 import type { AssistantApproval } from "../../types/assistant";
 
@@ -31,7 +32,7 @@ function toView(a: AssistantApproval): ApprovalView {
     targetRef: a.targetRef,
     state: a.state,
     expiresAt: a.expiresAt,
-    resolvedBy: a.resolvedBy ?? undefined,
+    resolvedBy: a.resolvedBy ? actorText(a.resolvedBy) : undefined,
     resolvedAt: a.resolvedAt ?? undefined,
   };
 }

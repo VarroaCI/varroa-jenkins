@@ -242,6 +242,7 @@
     description: >
       Pages the runs of one task. A skipped start is a run with a skipReason.
       The query pullRequest keeps the runs of one pull request.
+      A run that a build started has startedBy.
       Answers 409 when two namespaces of the Tenant hold the name and the query
       names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may
       not read the Tenant.
@@ -307,7 +308,8 @@
       the last lines. A run that is not ended answers its present state and lines.
       The program in the sandbox writes the transcript, the result, the usage, and
       the text of the approval. Handle them as data. The transcript and each text
-      of the approval hold no terminal control sequence. Answers 409 when two
+      of the approval hold no terminal control sequence. A run that a build
+      started has startedBy. Answers 409 when two
       namespaces of the Tenant hold the name and the query names no namespace.
       Answers 404 when the feature agentTasks is off, when the task has no such
       run, or when the caller may not read the Tenant.

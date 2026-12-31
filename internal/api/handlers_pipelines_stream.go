@@ -234,7 +234,9 @@ func (s *Server) runStreamTenants(claims *auth.Claims, refs []TenantRef) map[str
 // is tested against the grants of its own tenant in byKey. The filter calls
 // grantsAllow, so no second copy of the job rule exists here. Every
 // notification carries the run's job path, so the filter drops a
-// notification whose job path is empty. The empty-job-path rule admits a
+// notification whose job path is empty. A task notification names the calling
+// run, so its tenant and its job decide, also when the task is of another
+// tenant. The empty-job-path rule admits a
 // whole-tenant request that opens the stream, and a notification is never
 // such a request. Under a run fence of its tenant, a notification passes only
 // when the UUIDv7 time of its run id is at or after the fence, so a late
@@ -259,7 +261,7 @@ func allowRunNotification(byKey map[string]runStreamTenant, n recordstore.RunNot
 }
 
 // writeRunNotificationFrame writes one SSE frame for one record. The event
-// name is the notification's own kind: run, stage, lock, input, or wait.
+// name is the notification's own kind: run, stage, lock, input, wait, or task.
 func writeRunNotificationFrame(w http.ResponseWriter, flusher http.Flusher, record sse.Record) {
 	payload, err := json.Marshal(record.Data)
 	if err != nil {

@@ -85,6 +85,10 @@ type AgentTaskRunView struct {
 	PullRequestNumber int `json:"pullRequestNumber,omitempty"`
 	// FollowUp says why the run changes a pull request. Each other run has none.
 	FollowUp *AgentTaskFollowUp `json:"followUp,omitempty"`
+	// StartedBy is the build that started the run. Each other run has none.
+	StartedBy *startedByJSON `json:"startedBy,omitempty"`
+	// CancelledBy is the person or the build whose cancel ended the run.
+	CancelledBy *taskActor `json:"cancelledBy,omitempty"`
 }
 
 // AgentTaskFollowUp is the cause of a follow-up. Round is absent for a skipped run, and
@@ -179,8 +183,10 @@ func (s *Server) ListAgentTaskRuns(ctx context.Context, claims *auth.Claims, ten
 	if err != nil {
 		return out, s.assistantStoreFault(err)
 	}
+	seen := s.newTaskProjection(claims)
+	seen.readDenials(ctx, page.Items...)
 	for _, sess := range page.Items {
-		view, _, err := agentTaskRunView(sess, codes[sess.ID])
+		view, _, err := seen.runView(ctx, sess, codes[sess.ID])
 		if err != nil {
 			s.deps.Logger.Error("agent task runs", "run", sess.ID, "error", err)
 			return out, &ServiceError{Status: http.StatusInternalServerError, Message: "read the run failed"}
@@ -191,8 +197,19 @@ func (s *Server) ListAgentTaskRuns(ctx context.Context, claims *auth.Claims, ten
 	return out, nil
 }
 
-// agentTaskRunView builds the view of one run from its row. code is the code of
-// its last error event.
+// runView builds the view of one run as the reader can see it. code is the code of its
+// last error event.
+func (p *taskProjection) runView(ctx context.Context, sess agent.Session, code agent.ErrorCode) (AgentTaskRunView, snapshot.Snapshot, error) {
+	out, snap, err := agentTaskRunView(sess, code)
+	if err != nil {
+		return out, snap, err
+	}
+	view := p.projectTaskSession(ctx, sess)
+	out.StartedBy, out.CancelledBy = view.StartedBy, view.CancelledBy
+	return out, snap, nil
+}
+
+// agentTaskRunView builds the facts of one run from its row. runView adds the build.
 func agentTaskRunView(sess agent.Session, code agent.ErrorCode) (AgentTaskRunView, snapshot.Snapshot, error) {
 	snap, err := snapshot.Read(sess)
 	if err != nil {

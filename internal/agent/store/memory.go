@@ -478,6 +478,22 @@ func (m *Memory) ErrorCodes(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]a
 	return out, nil
 }
 
+// DeniedBy returns who denied the newest denied approval of each session.
+func (m *Memory) DeniedBy(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out, newest := map[uuid.UUID]string{}, map[uuid.UUID]time.Time{}
+	for _, a := range m.approvals {
+		if a.State != agent.ApprovalDenied || a.ResolvedAt == nil || !slices.Contains(ids, a.SessionID) {
+			continue
+		}
+		if at, ok := newest[a.SessionID]; !ok || a.ResolvedAt.After(at) {
+			out[a.SessionID], newest[a.SessionID] = a.ResolvedBy, *a.ResolvedAt
+		}
+	}
+	return out, nil
+}
+
 // CreateApprovals stores approval requests of a running session held by
 // owner, and appends events.
 func (m *Memory) CreateApprovals(_ context.Context, sessionID uuid.UUID, owner string, approvals []agent.Approval, events []agent.EventInput) ([]agent.Approval, []agent.Event, error) {

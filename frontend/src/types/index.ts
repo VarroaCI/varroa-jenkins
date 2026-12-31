@@ -1,3 +1,4 @@
+import type { AssistantSessionState, TaskActor } from "./assistant";
 import type { TenantScope } from "./auth";
 
 export type ControllerPhase = "Pending" | "Provisioning" | "Running" | "Connected" | "Stopped" | "Failed" | "Hibernated";
@@ -2354,8 +2355,37 @@ export interface RunDismissState {
   dismissal?: RunDismissal;
 }
 
+/** One run of an agent task that a build started. A caller who may not read the tenant of the task gets the required fields alone. */
+export interface RunAgentTask {
+  stepId: string;
+  attempt: number;
+  /** Empty for a step outside each stage. */
+  stageId: string;
+  task: string;
+  /** pending and start_lost are a start with no run. */
+  state: AssistantSessionState | "pending" | "start_lost";
+  taskTenant?: string;
+  startMode?: "waited" | "started";
+  waited?: boolean;
+  skipReason?: string;
+  exitCode?: number;
+  errorCode?: string;
+  /** The JSON value of the result file. null is a value, and an absent field is no result. */
+  result?: unknown;
+  pullRequestUrl?: string;
+  /** The id of the task run. */
+  runId?: string;
+  url?: string;
+  approvalPending?: boolean;
+  startedAt?: string;
+  endedAt?: string;
+  cancelledBy?: TaskActor;
+}
+
 /** GET /runs/{run}. */
 export interface RunDetail {
+  /** The runs of agent tasks that this run started. Absent for none, and when the feature agentTasks is off. */
+  agentTasks?: RunAgentTask[];
   /** The concurrency cap that holds this queued run. */
   waiting?: RunWait;
   /** The person who dismissed the failure from Needs attention. Absent when no person did. */

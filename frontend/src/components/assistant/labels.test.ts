@@ -1,9 +1,16 @@
 import { describe, it, expect } from "vitest";
-import { labelFor, missingLabels, stateLine, tokenLine, A1_VALUES, STATE_LABELS, SKIP_LABELS, HTTP_LABELS, STREAM_ERROR_LABELS } from "./labels";
+import { actorText, labelFor, missingLabels, stateLine, tokenLine, A1_VALUES, STATE_LABELS, SKIP_LABELS, HTTP_LABELS, STREAM_ERROR_LABELS } from "./labels";
 
 describe("assistant labels", () => {
   it("labels every registry value", () => {
     expect(missingLabels()).toEqual([]);
+  });
+
+  it("names a person, a hidden build, and a build", () => {
+    expect(actorText("alice")).toBe("alice");
+    expect(actorText("run:payments")).toBe("run:payments");
+    expect(actorText({ tenant: "payments", job: "payments/deploy", runId: "r1", buildNumber: 41 })).toBe("the build payments/deploy #41");
+    expect(actorText({ tenant: "payments", job: "payments/deploy", runId: "r1" })).toBe("the build of payments/deploy");
   });
 
   it("falls back to the raw value for an unknown code", () => {

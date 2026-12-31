@@ -9,6 +9,7 @@ import type {
   AssistantSkipReason,
   RunNoteErrorCode,
   StreamErrorCode,
+  TaskActor,
 } from "../../types/assistant";
 
 /** A1_VALUES lists every value of the A1 registry the drawer must label. */
@@ -122,6 +123,13 @@ export type LabelKind = keyof typeof TABLES;
 export function labelFor(kind: LabelKind, value: string): string {
   const table = TABLES[kind] as Record<string, string>;
   return table[value] ?? value;
+}
+
+/** actorText names who decided or cancelled. A build that the caller can read is an object. */
+export function actorText(actor: TaskActor): string {
+  if (typeof actor === "string") return actor;
+  const job = actor.job ?? actor.tenant;
+  return actor.buildNumber === undefined ? `the build of ${job}` : `the build ${job} #${actor.buildNumber}`;
 }
 
 /** stateLine is the footer state text. A skipped session also names its skip reason. */

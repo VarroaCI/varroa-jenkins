@@ -100,7 +100,7 @@ func (s *Server) approveTaskPullRequest(w http.ResponseWriter, r *http.Request, 
 	}
 	s.deleteBundle(sess.ID)
 	s.writeJSON(w, http.StatusOK, map[string]any{
-		"approval": toAssistantApprovalJSON(res.Approval, nil),
+		"approval": s.newTaskProjection(claims).approvalJSON(ctx, res.Approval, nil),
 		"result":   map[string]any{"content": reply.URL, "isError": false},
 	})
 }

@@ -12,7 +12,7 @@ import { canAccessTenantPipeline, usePermissions } from "../../hooks/usePermissi
 import { Button } from "../../components/Button";
 import { Card } from "../../components/Card";
 import { waitsForWorker } from "../../components/assistant/activity";
-import { labelFor, stateLine } from "../../components/assistant/labels";
+import { actorText, labelFor, stateLine } from "../../components/assistant/labels";
 import { TranscriptStream } from "../../components/assistant/TranscriptStream";
 import { TranscriptView } from "../../components/assistant/TranscriptView";
 import { emptyModel, type TranscriptModel } from "../../components/assistant/transcript";
@@ -138,7 +138,7 @@ export function TenantTaskRun({ task, runId }: { task: AgentTask; runId: string 
           {(detail.data?.approvals ?? []).map((a) => (
             <Fragment key={a.id}>
               <dt>Approval</dt>
-              <dd>{labelFor("approvalStates", a.state)}{a.resolvedBy ? ` by ${a.resolvedBy}` : ""}</dd>
+              <dd>{labelFor("approvalStates", a.state)}{a.resolvedBy ? ` by ${actorText(a.resolvedBy)}` : ""}</dd>
             </Fragment>
           ))}
           {run?.usage !== undefined && run.usage !== null && (

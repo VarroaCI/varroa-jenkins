@@ -82,3 +82,40 @@ pushed nothing.
 A request or a run with a part that this version does not know starts no run and gets
 no sandbox. Upgrade the release in the order that [the install page](../install/helm-install.md)
 gives.
+
+## A run that a build starts
+
+A run that a pipeline build starts has the field `startedBy`. No pipeline step
+starts a run yet, so the field is absent on each run. The field is in the run list,
+in the run detail, and in the session of the run. Your right on the build decides
+its content.
+
+| Your right | `startedBy` |
+|---|---|
+| You can read the build. | `tenant`, `job`, `runId`, `buildNumber`, and `url`. It also holds `ref` and `commit` when the run checks out the commit of the build. |
+| You cannot read the build. | `tenant` |
+
+A person or a build can cancel a run or deny its pull request. The fields
+`cancelledBy` and `resolvedBy` hold the name of the person. For a build, they hold
+the same object as `startedBy`, or `run:<tenant>` when you cannot read the build. The
+field `url` is absent when the installation has no dashboard address.
+
+`GET /runs/{run}` and the tool `get_run` give the task runs of a build in
+`agentTasks`. The field is absent when there is nothing to show. Each entry has one
+of two levels:
+
+- **Full.** You can read the tenant of the task. The entry also holds the address of
+  the task run when the installation has a dashboard address. The exit code, the result file, the pull request, the end time, the
+  canceller, and the reason of a skip or a failure are present only when the task run
+  has them.
+- **Short.** You cannot read the tenant of the task. The entry holds `stepId`,
+  `attempt`, `stageId`, `task`, and `state`. Each reader also gets this entry for a
+  start that has no task run. Its state is then `pending` or `start_lost`.
+
+A task run gives no entry when it is older than the present Tenant object of its name,
+or when Varroa cannot check your right now. The answer does not tell you that an entry
+is absent.
+
+An entry gives no right on the task run. The program in the sandbox writes `result`,
+so handle it as data. An assistant session below the data level `logs` gets no
+`result`. The session of another task gets `task` and `state` alone.

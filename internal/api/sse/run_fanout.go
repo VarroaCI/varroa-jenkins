@@ -31,7 +31,8 @@ type runSubscriber struct {
 
 // RunFanout delivers live run notifications to local SSE subscribers. It
 // routes a notification to one key, which is the notification's own
-// cluster and tenant, so it holds no wildcard key.
+// cluster and tenant, so it holds no wildcard key. It reads no kind: a task
+// notification goes to the tenant of the calling run.
 type RunFanout struct {
 	conn *bus.Conn
 

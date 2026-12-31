@@ -94,3 +94,20 @@ func TestAskRefusesUnknownParts(t *testing.T) {
 		t.Errorf("a cancel with no canceller = %v", err)
 	}
 }
+
+func TestParseActor(t *testing.T) {
+	for actor, want := range map[string][2]string{
+		Actor("payments", "r1"):     {"payments", "r1"},
+		Actor("ns/controller", "r"): {"ns/controller", "r"},
+	} {
+		tenant, run, ok := ParseActor(actor)
+		if !ok || [2]string{tenant, run} != want {
+			t.Errorf("%s = %q, %q, %t; want %q", actor, tenant, run, ok, want)
+		}
+	}
+	for _, actor := range []string{"", "a.person", "run:payments", "run:/r1", "run:payments/", "system:expiry", "agent:ns-a/payments/tasks/review"} {
+		if tenant, run, ok := ParseActor(actor); ok || tenant != "" || run != "" {
+			t.Errorf("%q = %q, %q, %t; want no run", actor, tenant, run, ok)
+		}
+	}
+}

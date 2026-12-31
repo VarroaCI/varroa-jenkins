@@ -5,21 +5,26 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/mark3labs/mcp-go/server"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/policy"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
+	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 	"github.com/varroaci/varroa-jenkins/internal/api"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
+	"github.com/varroaci/varroa-jenkins/internal/recordstore"
 )
 
 const taskBaseCommit = "1111111111111111111111111111111111111111"
@@ -254,6 +259,92 @@ func TestTaskGateFiltersTheLogTail(t *testing.T) {
 			t.Errorf("%s: logTail present %v, want %v: %s", level, got, want, text)
 		}
 	}
+}
+
+// linkedDeps gives the failed run of failedRunDeps with two task runs. A caller of
+// pipelinesTestClaims reads the first one whole.
+func linkedDeps(t *testing.T) *api.Dependencies {
+	t.Helper()
+	deps := failedRunDeps(t)
+	id, started, exit := uuid.MustParse("0198f000-0000-7000-8000-00000000c001"), time.Now(), 1
+	deps.RecordStore.(*fakePipelineReader).agentTasks = map[string][]recordstore.RunAgentTask{"run-a": {
+		{
+			StepID: "step-1", Attempt: 1, StageID: "s1", Task: "review", TaskTenant: "team-a", Admission: "accepted", StartMode: "waited",
+			Waited: true, TaskNamespace: "ns-a", TaskTenantUID: "uid-a", SessionID: &id, SessionStartedAt: &started, State: "failed",
+			ExitCode: &exit, Result: json.RawMessage(`{"summary":"linked-result"}`), StartedAt: &started, EndedAt: &started,
+		},
+		{StepID: "step-2", Attempt: 1, Task: "triage", TaskTenant: "team-a", Admission: "pending"},
+	}}
+	deps.AgentTasks = true
+	deps.Assistant = &api.AssistantRuntime{}
+	deps.AgentTaskSource = linkedTasks{}
+	return deps
+}
+
+// linkedTasks holds the Tenant object of the linked task runs.
+type linkedTasks struct{ api.AgentTaskSource }
+
+func (linkedTasks) Synced() bool { return true }
+
+func (linkedTasks) Snapshot() taskaccept.Input {
+	return taskaccept.Input{Tenants: []v1alpha1.Tenant{{
+		ObjectMeta: metav1.ObjectMeta{Name: "team-a", UID: "uid-a"},
+		Spec:       v1alpha1.TenantSpec{Pipelines: &v1alpha1.TenantPipelinesSpec{}},
+	}}}
+}
+
+// linkedForms calls get_run and returns agentTasks of the text form and of the structured
+// form.
+func linkedForms(t *testing.T, h http.Handler) (text, structured []map[string]any) {
+	t.Helper()
+	raw, failed := taskCall(t, h, "get_run", map[string]any{"run": "run-a"})
+	var res struct {
+		Content           []struct{ Text string }
+		StructuredContent *struct{ AgentTasks []map[string]any }
+	}
+	if err := json.Unmarshal([]byte(raw), &res); err != nil || failed || len(res.Content) != 1 || res.StructuredContent == nil {
+		t.Fatalf("get_run = %s, %v, want both forms", raw, err)
+	}
+	var content struct{ AgentTasks []map[string]any }
+	if err := json.Unmarshal([]byte(res.Content[0].Text), &content); err != nil {
+		t.Fatal(err)
+	}
+	return content.AgentTasks, res.StructuredContent.AgentTasks
+}
+
+func TestTaskGateLinkedTasks(t *testing.T) {
+	t.Run("A task session reads a build", func(t *testing.T) {
+		// Without a task session, the entry is whole, so the cut below has an effect.
+		next := HTTPHandler(NewServer(linkedDeps(t)))
+		plain, _ := linkedForms(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(auth.ContextWithClaims(r.Context(), pipelinesTestClaims)))
+		}))
+		if len(plain) != 2 || plain[0]["result"] == nil || plain[0]["runId"] == nil {
+			t.Fatalf("entries of a plain client = %v, want a full entry", plain)
+		}
+		want := []map[string]any{{"task": "review", "state": "failed"}, {"task": "triage", "state": "pending"}}
+		for _, level := range []string{"logs", "metadata"} {
+			text, structured := linkedForms(t, taskHandler(linkedDeps(t), pipelinesTestClaims, snapshot.Snapshot{DataSharing: level}))
+			if !reflect.DeepEqual(text, want) || !reflect.DeepEqual(structured, want) {
+				t.Errorf("%s: text %v, structured %v, want %v in both", level, text, structured, want)
+			}
+		}
+	})
+
+	t.Run("A task session asks for a task run", func(t *testing.T) {
+		deps := agentTaskDeps("read")
+		args := map[string]any{"tenant": "team-a", "task": "triage", "run": addToolRun(t, deps, agent.StateRunning, time.Now())}
+		if tr := callPipelineTool(t, deps, "get_agent_task_run", args); tr.IsError {
+			t.Fatalf("get_agent_task_run of a plain client = %s, want the task run", toolText(tr))
+		}
+		h := taskHandler(deps, pipelinesTestClaims, fullSnapshot())
+		if slices.Contains(taskListed(t, h), "get_agent_task_run") {
+			t.Error("the tool list of the session holds get_agent_task_run")
+		}
+		if text, failed := taskCall(t, h, "get_agent_task_run", args); !failed || !strings.Contains(text, taskToolRefused) {
+			t.Errorf("get_agent_task_run = %s, want the refusal of the gate", text)
+		}
+	})
 }
 
 // TestTaskGateRepoRead proves that read_repo_file reads the workspace of the run

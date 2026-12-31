@@ -385,8 +385,10 @@ func (s *Server) handleListAssistantSessions(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	items := make([]assistantSessionJSON, 0, len(page.Items))
+	view := s.newTaskProjection(claims)
+	view.readDenials(r.Context(), page.Items...)
 	for _, sess := range page.Items {
-		items = append(items, toAssistantSessionJSON(sess))
+		items = append(items, view.sessionJSON(r.Context(), sess))
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"items": items, "nextCursor": page.NextCursor})
 }
@@ -426,6 +428,7 @@ func (s *Server) handleGetAssistantSession(w http.ResponseWriter, r *http.Reques
 	}
 	full := s.transcriptFull(r.Context(), claims, sess)
 	approvals := make([]assistantApprovalJSON, 0, len(page.Items))
+	view := s.newTaskProjection(claims)
 	for _, a := range page.Items {
 		var result *string
 		withheld := false
@@ -436,12 +439,12 @@ func (s *Server) handleGetAssistantSession(w http.ResponseWriter, r *http.Reques
 				withheld = true
 			}
 		}
-		item := toAssistantApprovalJSON(a, result)
+		item := view.approvalJSON(r.Context(), a, result)
 		item.ResultWithheld = withheld
 		approvals = append(approvals, item)
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{
-		"session":   toAssistantSessionJSON(sess),
+		"session":   view.sessionJSON(r.Context(), sess),
 		"approvals": approvals,
 	})
 }

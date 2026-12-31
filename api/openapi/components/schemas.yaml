@@ -6858,7 +6858,79 @@ RunDetail:
         API key owner, a Tenant agent, or varroa-recorder for a cancel that
         the record store decided. Set only when result is ABORTED. Absent
         when no Varroa cancel named an actor.
+    agentTasks:
+      type: array
+      description: >
+        The agent task runs that the run started. A task run that the caller
+        may not see is not in the list, and the answer does not say so. Absent
+        when the list is empty and when the feature agentTasks is off.
+      items:
+        $ref: '#/RunAgentTask'
   additionalProperties: false
+
+RunAgentTask:
+  type: object
+  description: >
+    One agent task run that a run started. A caller who may not read the
+    tenant of the task gets the required fields alone. A start with no task
+    run has the required fields alone too, and its state is pending or
+    start_lost.
+  required: [stepId, attempt, stageId, task, state]
+  properties:
+    stepId: {type: string}
+    attempt: {type: integer}
+    stageId: {type: string, description: The stage that ran the step. Empty for a step outside each stage.}
+    task: {type: string}
+    state:
+      type: string
+      enum: [pending, start_lost, running, waiting_approval, completed, failed, cancelled, skipped, expired]
+    taskTenant: {type: string}
+    startMode: {type: string, enum: [waited, started], description: The wait mode of the start.}
+    waited: {type: boolean, description: True when the build waits or waited for the task run.}
+    skipReason: {type: string}
+    exitCode: {type: integer}
+    errorCode: {type: string}
+    result:
+      nullable: true
+      description: >
+        The JSON value of the result file, as the program in the sandbox wrote
+        it. Null is a value of the file. Absent before the end of the task run
+        and without a file.
+    pullRequestUrl: {type: string}
+    runId: {type: string, description: The id of the task run.}
+    url: {type: string, description: The dashboard page of the task run. Absent when the server has no dashboard address.}
+    approvalPending: {type: boolean, description: True while the task run waits for a person.}
+    startedAt: {type: string, format: date-time}
+    endedAt: {type: string, format: date-time}
+    cancelledBy:
+      $ref: '#/TaskActor'
+  additionalProperties: false
+
+StartedBy:
+  type: object
+  description: >
+    The build that started a task run. A caller who may not read the build gets
+    the tenant alone. A build that the record store no longer holds gives the
+    tenant alone too.
+  required: [tenant]
+  properties:
+    tenant: {type: string}
+    job: {type: string}
+    runId: {type: string}
+    buildNumber: {type: integer, format: int64}
+    url: {type: string, description: The build page. Absent when the server has no dashboard address.}
+    ref: {type: string, description: The ref of the build. Absent when the task run does not check out the revision of the build.}
+    commit: {type: string, description: The commit of the build. Absent as ref is.}
+  additionalProperties: false
+
+TaskActor:
+  description: >
+    Who asked for, decided, or cancelled a task run. A text names a person, or
+    it is run:<tenant> for a build that the caller may not read. An object is
+    the build.
+  oneOf:
+    - type: string
+    - $ref: '#/StartedBy'
 
 RunDismissal:
   type: object
@@ -8372,7 +8444,22 @@ AssistantSession:
     tenant: {type: string}
     cluster: {type: string}
     trigger: {type: string}
-    context: {type: object, additionalProperties: true}
+    context:
+      type: object
+      additionalProperties: true
+      description: >
+        The context of the session. For a run of an agent task, it holds only
+        the keys that Varroa owns and knows. It never holds caller, build, and
+        trigger.key, which name the pipeline build that called the task. The
+        objects inputs and report.usage are payloads of the task, and they
+        pass as they are. The object followUpEvent.build names the failed
+        build that started a follow-up. It holds run, job, and number only for
+        a caller who can read that build. Each other caller gets the tenant
+        alone. With agent tasks off, each caller gets the tenant alone.
+    startedBy:
+      $ref: '#/StartedBy'
+    cancelledBy:
+      $ref: '#/TaskActor'
     firstMessage:
       type: string
       maxLength: 120
@@ -8423,7 +8510,8 @@ AssistantApproval:
     state: {type: string, enum: [pending, approved, denied, expired]}
     requestedAt: {type: string, format: date-time}
     expiresAt: {type: string, format: date-time}
-    resolvedBy: {type: string}
+    resolvedBy:
+      $ref: '#/TaskActor'
     resolvedAt: {type: string, format: date-time, nullable: true}
     reason: {type: string}
     result:
@@ -9153,6 +9241,10 @@ AgentTaskRun:
     pullRequestNumber: {type: integer, description: The number of the pull request of the run. Absent without one.}
     followUp:
       $ref: '#/AgentTaskFollowUp'
+    startedBy:
+      $ref: '#/StartedBy'
+    cancelledBy:
+      $ref: '#/TaskActor'
 
 AgentTaskRunDetail:
   description: One run of an agent task with its texts.

@@ -93,6 +93,9 @@
     operationId: getAssistantSession
     tags: [Assistant]
     summary: Returns one session with its approvals and their results.
+    description: >
+      A run of an agent task that a build started has startedBy. A caller who
+      may not read the build gets the tenant of the build alone.
     parameters:
       - {name: id, in: path, required: true, schema: {type: string}}
     responses:
@@ -168,7 +171,8 @@
       browser EventSource cannot set headers. A caller who is neither the session
       owner nor, for a Tenant agent session or a run of an agent task, a tenant reader, receives each
       tool_result frame with an empty content and withheld set to true. The
-      frame keeps call_id and name.
+      frame keeps call_id and name. In a frame of a run of an agent task, the
+      name of a build is a TaskActor.
     x-sse: true
     x-sse-events:
       - user

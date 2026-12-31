@@ -242,7 +242,7 @@ func newTenantAgentFixtureWith(t *testing.T, tenants []*v1alpha1.Tenant) *tenant
 		{ObjectMeta: metav1.ObjectMeta{Name: "tenant-writer"}, Spec: v1alpha1.VarroaRoleSpec{
 			APIRules: []v1alpha1.APIRule{{Resources: []string{"pipelines"}, Verbs: []string{"read", "write"}}, {Resources: []string{"assistant"}, Verbs: []string{"use"}}}}},
 		{ObjectMeta: metav1.ObjectMeta{Name: "assistant-admin"}, Spec: v1alpha1.VarroaRoleSpec{
-			APIRules: []v1alpha1.APIRule{{Resources: []string{"assistant"}, Verbs: []string{"admin"}}}}},
+			APIRules: []v1alpha1.APIRule{{Resources: []string{"assistant"}, Verbs: []string{"use", "admin"}}}}},
 		{ObjectMeta: metav1.ObjectMeta{Name: "ops"}, Spec: v1alpha1.VarroaRoleSpec{
 			APIRules: []v1alpha1.APIRule{{Resources: []string{"tenantagents"}, Verbs: []string{"unattended"}}, {Resources: []string{"agentsessions"}, Verbs: []string{"read"}}}}},
 	}

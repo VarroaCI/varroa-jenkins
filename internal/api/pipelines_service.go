@@ -127,6 +127,8 @@ type RunDetail struct {
 	Waiting           *RunWaitJSON             `json:"waiting,omitempty"`
 	Dismissal         *RunDismissal            `json:"dismissal,omitempty"`
 	CancelledBy       string                   `json:"cancelledBy,omitempty"`
+	// AgentTasks holds the task runs that the run started and that the reader may see.
+	AgentTasks []runAgentTaskJSON `json:"agentTasks,omitempty"`
 }
 
 // convertJSON re-shapes in into a T by round-tripping through JSON. Every
@@ -332,6 +334,10 @@ func (s *Server) GetRun(ctx context.Context, claims *auth.Claims, runID string) 
 	out, cerr := convertJSON[RunDetail](detail)
 	if cerr != nil {
 		return RunDetail{}, &ServiceError{Status: http.StatusInternalServerError, Message: "encode run detail failed"}
+	}
+	// A failed read leaves the task runs out. The run read still answers.
+	if out.AgentTasks, serr = s.runAgentTasks(ctx, claims, run); serr != nil {
+		s.deps.Logger.Warn("read the agent tasks of a run failed", "runId", run.RunID, "error", serr)
 	}
 	return out, nil
 }
