@@ -101,7 +101,7 @@ func TestServeCommandResponders_HeldPreviewDoesNotBlockSecond(t *testing.T) {
 // serves no nudge subject: the wake action and the in-process reconcile
 // triggers do that work.
 func TestCommandResponders_OnlyComposeRowsAreConcurrent(t *testing.T) {
-	r := &operatorCommandRunner{cluster: "core", logger: slog.Default()}
+	r := &operatorCommandRunner{cluster: "core", logger: slog.Default(), secretsEngine: true}
 	// concurrent maps each concurrent row to its limit and its subject.
 	concurrent := map[string]struct {
 		limit   int
@@ -110,6 +110,7 @@ func TestCommandResponders_OnlyComposeRowsAreConcurrent(t *testing.T) {
 		"bundles.preview":     {composeConcurrency, bus.OperatorBundlesSubject("core", "preview")},
 		"cells.lint":          {cellLintConcurrency, bus.OperatorCellsSubject("core", "lint")},
 		"tenants.door":        {tenantDoorConcurrency, bus.OperatorTenantsSubject("core", "door")},
+		"tenants.secrets":     {tenantSecretsConcurrency, bus.OperatorTenantsSubject("core", "secrets")},
 		"catalog.sourcedoor":  {catalogDoorConcurrency, bus.OperatorCatalogSubject("core", "sourcedoor")},
 		"controllers.logs":    {controllerLogsConcurrency, bus.OperatorControllersSubject("core", "logs")},
 		"controllers.preview": {controllerPreviewConcurrency, bus.OperatorControllersSubject("core", "preview")},
@@ -136,6 +137,22 @@ func TestCommandResponders_OnlyComposeRowsAreConcurrent(t *testing.T) {
 	for name, want := range concurrent {
 		if !seen[want.subject] {
 			t.Errorf("no row serves %s", name)
+		}
+	}
+}
+
+// TestCommandResponders_TenantSecretsNeedsTheFeature pins that the operator
+// serves tenants.secrets only with the secrets engine on. The BFF reads the
+// missing responder as the state off.
+func TestCommandResponders_TenantSecretsNeedsTheFeature(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		r := &operatorCommandRunner{cluster: "core", logger: slog.Default(), secretsEngine: on}
+		served := false
+		for _, cr := range r.commandResponders(context.Background()) {
+			served = served || cr.subject == bus.OperatorTenantsSubject("core", "secrets")
+		}
+		if served != on {
+			t.Errorf("feature on = %t: tenants.secrets served = %t", on, served)
 		}
 	}
 }

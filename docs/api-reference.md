@@ -61,6 +61,23 @@ A brood operation row of a cluster where no operator received the request carrie
 2. The status of the first operator reply: `404` for `not_found`, `409` for `conflict`, `400` for `invalid`, and `500` for any other code.
 3. `503` with the code `operator_unavailable` when each row has that code. Nothing changed, so send the request again later.
 
+## Read the secrets of a tenant
+
+`GET /api/v1/pipelines/{tenant}/secrets` lists the credentials that a tenant declares for the [secrets engine](operations/secrets-engine.md). It needs read access to the tenant. The route exists only when the administrator turns on the secrets engine. The answer holds no value, no role, and no path.
+
+| Field | Content |
+|---|---|
+| `engine` | `ready`, `locked`, or `not_ready`. For a tenant on a member cluster, also `off` or `no_answer`. |
+| `cluster` | The cluster of the tenant. |
+| `credentials[]` | `id`, `kind`, `use`, `referenceValid`, `lastUse`, and `lastRefusal`. |
+
+- `off` means that the member cluster has no secrets engine: the feature is off there, or no engine object exists. For the core cluster, a missing object gives `not_ready`.
+- `referenceValid` is `false` when the engine settings do not accept the reference. No build is necessary to see it.
+- `lastUse` has the time (`at`) of the newest read. For a build, it also has the `jobPath` and the `buildNumber`. A scan gives no build number. A forge call gives no job and no build number.
+- `lastRefusal` has the same fields by the same rule, a `reason`, and a `text` with the cause.
+- Both show only events that you can read in the activity feed. They end with the activity retention.
+- The query `job` limits both to one job and the jobs below it, such as its branches.
+
 For exhaustive schemas, examples, and media types, defer to the OpenAPI document rather than duplicating it here.
 
 `GET /api/v1/clusters/{cluster}/catalogsources/{ns}/{name}/webhook` reads the webhook address of a catalog source. The caller needs `update` on catalog sources in the namespace, because the address holds the door token. The answer names the Secret of the signing secret. It never holds the signing secret.

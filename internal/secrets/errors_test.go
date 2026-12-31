@@ -30,6 +30,7 @@ func TestReasonTexts(t *testing.T) {
 		{ReasonLoginRefused, func(e *Error) { e.Claim = "not_in_the_list" }, false, login + "The audit log of the engine gives the cause."},
 		{ReasonReadRefused, nil, false, "The engine refuses the path for this role."},
 		{ReasonNotFound, nil, false, "The engine holds no secret at this path."},
+		{ReasonFieldMissing, nil, false, "The secret lacks a field of the reference."},
 		{ReasonFieldMissing, func(e *Error) { e.Field = "password" }, false, "The secret has no field password."},
 		{ReasonLeaseUnsupported, nil, false, "The secret has a lease. This version reads only stored values."},
 		{ReasonTooLarge, nil, false, "The secret is larger than 64 KiB."},

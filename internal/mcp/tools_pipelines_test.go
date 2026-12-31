@@ -22,7 +22,9 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent/datashare"
 	"github.com/varroaci/varroa-jenkins/internal/agent/loop"
 	"github.com/varroaci/varroa-jenkins/internal/api"
+	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
+	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
 	"github.com/varroaci/varroa-jenkins/internal/rbac"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore"
@@ -1342,5 +1344,97 @@ func TestRunPipelineDescriptionNamesTheRecordBound(t *testing.T) {
 		if !strings.Contains(st.Tool.Description, want) {
 			t.Errorf("run_pipeline description lacks %q: %s", want, st.Tool.Description)
 		}
+	}
+}
+
+// --- list_tenant_secrets ---
+
+// secretUsesReader answers one read and one refusal of the secret deploy-key.
+type secretUsesReader struct{ recordstore.Reader }
+
+func (secretUsesReader) ListSecretUses(_ context.Context, q recordstore.SecretUseQuery) (recordstore.SecretUses, error) {
+	event := func(kind string, build int64, reason string) *activity.Event {
+		return &activity.Event{Type: kind, Cluster: q.Cluster, Tenant: q.Tenant, ItemPath: q.Tenant + "/deploy", BuildNumber: build,
+			SecretName: "deploy-key", Reason: reason, Timestamp: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
+	}
+	return recordstore.SecretUses{"deploy-key": {
+		Read: event(activity.SecretReadType, 3, ""), Refused: event(activity.SecretRefusedType, 4, "ReadRefused"),
+	}}, nil
+}
+
+func tenantSecretsToolDeps(featureOn bool) *api.Dependencies {
+	store := crdstore.NewFake()
+	crdstore.MustSeed(store, &v1alpha1.Tenant{
+		ObjectMeta: metav1.ObjectMeta{Name: "team-a"},
+		Spec: v1alpha1.TenantSpec{Pipelines: &v1alpha1.TenantPipelinesSpec{Secrets: &v1alpha1.TenantSecretsSpec{
+			Credentials: []v1alpha1.EngineCredential{{ID: "deploy-key", Kind: v1alpha1.EngineCredentialSecretText, From: v1alpha1.EngineRef{
+				Role: "hidden-role", Path: "kv/hidden-path", Fields: map[string]string{"secret": "hidden-field"},
+			}}},
+		}}},
+	})
+	return &api.Dependencies{
+		Store: store, Authorizer: pipelinesTestAuthorizer("read"), RecordStore: secretUsesReader{}, SecretsEngine: featureOn,
+		TenantResolver: &fakePipelineTenantResolver{refs: []api.TenantRef{{Tenant: "team-a", TenantName: "team-a", Folder: "team-a"}}},
+	}
+}
+
+// TestListTenantSecrets asserts the tool and the route give the same answer, and
+// that the answer holds no reference.
+func TestListTenantSecrets(t *testing.T) {
+	deps := tenantSecretsToolDeps(true)
+	tr := callPipelineTool(t, deps, "list_tenant_secrets", map[string]any{"tenant": "team-a", "job": "deploy"})
+	if tr.IsError {
+		t.Fatalf("list_tenant_secrets returned an error: %s", toolText(tr))
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/pipelines/team-a/secrets?job=deploy", nil)
+	rec := httptest.NewRecorder()
+	api.NewRouter(deps).ServeHTTP(rec, req.WithContext(auth.ContextWithClaims(req.Context(), pipelinesTestClaims)))
+	var tool, route map[string]any
+	if err := json.Unmarshal(tr.StructuredContent, &tool); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &route); err != nil {
+		t.Fatalf("route answered %d %s: %v", rec.Code, rec.Body, err)
+	}
+	if rec.Code != http.StatusOK || !reflect.DeepEqual(tool, route) {
+		t.Errorf("tool = %v, route = %d %v; want one answer", tool, rec.Code, route)
+	}
+	text := toolText(tr) + string(tr.StructuredContent)
+	if strings.Contains(text, "hidden") || !strings.Contains(text, "The engine refuses the path for this role.") {
+		t.Errorf("the answer holds a reference or lacks the text of the refusal: %s", text)
+	}
+	if class, _ := datashare.ClassOf("list_tenant_secrets"); class != datashare.ClassMetadata {
+		t.Error("list_tenant_secrets is not in the class metadata")
+	}
+
+	if tr := callPipelineTool(t, deps, "list_tenant_secrets", map[string]any{"tenant": ""}); !tr.IsError || toolText(tr) != "tenant is required" {
+		t.Errorf("no tenant: %q, want an error", toolText(tr))
+	}
+	deps.Authorizer = pipelinesTestAuthorizer("write")
+	if tr := callPipelineTool(t, deps, "list_tenant_secrets", map[string]any{"tenant": "team-a", "job": "deploy"}); !tr.IsError {
+		t.Error("a caller with no tenant read got an answer")
+	}
+}
+
+// TestListTenantSecretsAbsent covers the scenario "MCP tool": without the feature the
+// tool does not exist, and no other tool names it.
+func TestListTenantSecretsAbsent(t *testing.T) {
+	const name = "list_tenant_secrets"
+	answers := map[bool]string{}
+	for _, on := range []bool{false, true} {
+		resp := mcpRequest(t, NewHandler(tenantSecretsToolDeps(on)), "tools/list", nil, nil)
+		answers[on] = string(resp.Result)
+	}
+	if strings.Contains(answers[false], name) || !strings.Contains(answers[true], name) {
+		t.Errorf("the tool list names %s: feature off %t, on %t; want only on", name,
+			strings.Contains(answers[false], name), strings.Contains(answers[true], name))
+	}
+	call := func(tool string) string {
+		resp := mcpRequest(t, NewHandler(tenantSecretsToolDeps(false)), "tools/call",
+			map[string]any{"name": tool, "arguments": map[string]any{"tenant": "team-a"}}, pipelinesTestClaims)
+		return strings.ReplaceAll(string(resp.Error), tool, "<tool>")
+	}
+	if got, want := call(name), call("no_such_tool"); got != want || want == "" {
+		t.Errorf("a call with the feature off = %q, want %q", got, want)
 	}
 }

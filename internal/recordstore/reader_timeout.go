@@ -279,6 +279,14 @@ func (t *timeoutReader) ListActivity(ctx context.Context, q ActivityQuery) (Acti
 	return v0, t.classify(ctx, err)
 }
 
+// ListSecretUses bounds the inner call with the per-read deadline.
+func (t *timeoutReader) ListSecretUses(ctx context.Context, q SecretUseQuery) (SecretUses, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errReadDeadline)
+	defer cancel()
+	v0, err := t.r.ListSecretUses(ctx, q)
+	return v0, t.classify(ctx, err)
+}
+
 // ActivityRetentionDays bounds the inner call with the per-read deadline.
 func (t *timeoutReader) ActivityRetentionDays(ctx context.Context) (int, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errReadDeadline)

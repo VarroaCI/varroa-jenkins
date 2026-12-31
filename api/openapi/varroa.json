@@ -14880,6 +14880,102 @@
         ],
         "type": "object"
       },
+      "components_schemas_TenantSecretRefusal": {
+        "additionalProperties": false,
+        "description": "The newest refusal, with its cause. The job and the build follow the rule of TenantSecretUse.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "buildNumber": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "jobPath": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "The reason, such as LoginRefused.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The text of the reason for a person.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "reason",
+          "text"
+        ],
+        "type": "object"
+      },
+      "components_schemas_TenantSecretStatus": {
+        "additionalProperties": false,
+        "description": "One declaration, with the newest events that the caller may read.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "usernamePassword",
+              "secretText",
+              "sshPrivateKey",
+              "secretFile",
+              "certificate",
+              "githubApp"
+            ],
+            "type": "string"
+          },
+          "lastRefusal": {
+            "$ref": "#/components/schemas/components_schemas_TenantSecretRefusal"
+          },
+          "lastUse": {
+            "$ref": "#/components/schemas/components_schemas_TenantSecretUse"
+          },
+          "referenceValid": {
+            "description": "True when the engine provider accepts the reference. It says nothing about the rights of the role.",
+            "type": "boolean"
+          },
+          "use": {
+            "enum": [
+              "pipeline",
+              "agentTask"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "use",
+          "referenceValid"
+        ],
+        "type": "object"
+      },
+      "components_schemas_TenantSecretUse": {
+        "additionalProperties": false,
+        "description": "The newest read. A read for a scan names a job and no build. A read of the operator, such as a forge call, names no job and no build.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "buildNumber": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "jobPath": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at"
+        ],
+        "type": "object"
+      },
       "components_schemas_TenantSecrets": {
         "additionalProperties": false,
         "description": "spec.pipelines.secrets. The declarations of the tenant for the secrets engine. A declaration holds a reference and no value. A tenant pipelines admin may write it. While the secrets engine is off, a write that changes it answers 400.",
@@ -14893,6 +14989,39 @@
             "type": "array"
           }
         },
+        "type": "object"
+      },
+      "components_schemas_TenantSecretsView": {
+        "additionalProperties": false,
+        "description": "The credentials that a tenant declares for the secrets engine. It holds no value, no role, no path, and no address of the engine.",
+        "properties": {
+          "cluster": {
+            "description": "The cluster of the tenant.",
+            "type": "string"
+          },
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/components_schemas_TenantSecretStatus"
+            },
+            "type": "array"
+          },
+          "engine": {
+            "description": "The state of the secrets engine of the tenant's cluster. The value off means that a member cluster has no secrets engine: the feature is off there, or no engine object exists. For the core cluster, a missing object gives not_ready. The value no_answer means that a member cluster does not answer, and credentials is then empty.",
+            "enum": [
+              "ready",
+              "locked",
+              "not_ready",
+              "off",
+              "no_answer"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine",
+          "cluster",
+          "credentials"
+        ],
         "type": "object"
       },
       "components_schemas_TenantTriggers": {
@@ -25325,6 +25454,51 @@
           "Pipelines"
         ]
       }
+    },
+    "/api/v1/pipelines/{tenant}/secrets": {
+      "get": {
+        "description": "Applies the tenant read check, then answers the declarations of the Tenant and the state of the secrets engine of its cluster. Each credential carries its newest read and its newest refusal that the caller may read in the activity feed. Both end with the activity retention. The answer holds no value, no role, no path, and no address of the engine. For a Tenant of a member cluster, the BFF asks the operator of that cluster for at most 2 seconds. It answers 404 for a tenant or a job that the caller may not read, and when the feature is off.\n",
+        "operationId": "getTenantSecrets",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/components_parameters_tenant"
+          },
+          {
+            "description": "Limits lastUse and lastRefusal to this job path and the paths below it. The path can omit the tenant folder.\n",
+            "in": "query",
+            "name": "job",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_TenantSecretsView"
+                }
+              }
+            },
+            "description": "The engine credentials of the tenant."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Returns the engine credentials of a tenant and their last uses.",
+        "tags": [
+          "secretsengine"
+        ]
+      },
+      "x-varroa-feature": "secretsEngine"
     },
     "/api/v1/pipelines/{tenant}/stream": {
       "get": {

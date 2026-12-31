@@ -119,6 +119,14 @@ type ConfigBrood interface {
 	// what the door needs for one delivery. It refuses the local cluster. A
 	// wrong token and an unknown Tenant both answer a not_found BroodError.
 	TenantDoor(ctx context.Context, cluster, tenant, token string) (bus.TenantDoorResponse, error)
+
+	// --- Member-placed Tenant secrets (member clusters only) ---
+	// TenantSecrets asks a member's operator for the engine state and the
+	// declarations of a Tenant. It answers inside 2 seconds and refuses the
+	// local cluster. A member that does not answer gives the engine state
+	// no_answer, and one without the feature gives off, both with a nil error.
+	// An unknown Tenant answers a not_found BroodError.
+	TenantSecrets(ctx context.Context, cluster, tenant string) (bus.TenantSecretsResponse, error)
 }
 
 // busConfigBrood implements ConfigBrood over the NATS bus (with direct k8s

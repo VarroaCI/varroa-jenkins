@@ -129,7 +129,9 @@ warnings series per report, over the same runs as `trend`.
 
 Nine opt-in [agent task](agent-tasks.md#read-with-mcp-tools) tools include `post_review`.
 
-The `get_tenant_cell` tool takes `tenant` and returns the cell that hosts the tenant's tenant. It carries the Tenant's tenant warning when one holds. It gives the same answer as `GET /api/v1/pipelines/{tenant}/cell`.
+The `get_tenant_cell` tool takes `tenant` and returns the cell that hosts the tenant, with its warning. It answers as `GET /api/v1/pipelines/{tenant}/cell`.
+
+The opt-in `list_tenant_secrets` lists [secret uses](../api-reference.md#read-the-secrets-of-a-tenant).
 
 The server also exposes one cell read tool, `get_cell_usage`. It takes
 `namespace`, `name`, and an optional `cluster` that defaults to the local
