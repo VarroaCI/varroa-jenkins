@@ -5,6 +5,7 @@ import hudson.model.Run;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -114,6 +115,11 @@ public final class RunStatePusher {
     /** Refusal reasons the mite names on a 503. */
     static final String REASON_STATE_CAP = "state-cap";
     static final String REASON_FOREIGN_RUN = "foreign-run";
+
+    /** The causes that this class adds, for a checkpoint that it refuses. */
+    static final String CAUSE_STATE_DROPPED = "state-dropped";
+    static final String CAUSE_NO_RUN_STATE = "no-run-state";
+    static final String CAUSE_DURABILITY = "durability";
     static final String REASON_BUDGET_FULL = "gateway-budget-full";
     static final String REASON_TENANT_UNRESOLVED = "tenant-unresolved";
     static final String REASON_INCOMPLETE = "incomplete";
@@ -131,6 +137,8 @@ public final class RunStatePusher {
     private static final ConcurrentHashMap<String, RunStatePusher> PUSHERS = new ConcurrentHashMap<>();
 
     private static volatile String urlOverrideForTesting;
+
+    private static volatile long epochOverrideForTesting;
 
     private final String runId;
     private final String jobPath;
@@ -160,6 +168,9 @@ public final class RunStatePusher {
      */
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicBoolean stopped = new AtomicBoolean();
+
+    /** The cause of the stop. Each writer sets it before {@link #stopped}. */
+    private volatile String stopCause;
     private final AtomicBoolean dropping = new AtomicBoolean();
     private final AtomicBoolean loggedRefusal = new AtomicBoolean();
     private final AtomicLong stateGen = new AtomicLong();
@@ -246,6 +257,79 @@ public final class RunStatePusher {
         }
     }
 
+    /**
+     * A point in the pushes of one process: the epoch of the pusher, and the generation of the first
+     * push that reads its files after the request. It has these two numbers or a cause, never both.
+     */
+    static final class Checkpoint implements Serializable {
+        private static final long serialVersionUID = 1L;
+
+        final long epoch;
+        final long generation;
+        /** The cause that no push follows, or null. */
+        final String refused;
+
+        private Checkpoint(long epoch, long generation, String refused) {
+            this.epoch = epoch;
+            this.generation = generation;
+            this.refused = refused;
+        }
+
+        static Checkpoint at(long epoch, long generation) {
+            return new Checkpoint(epoch, generation, null);
+        }
+
+        static Checkpoint refused(String cause) {
+            return new Checkpoint(0L, 0L, cause);
+        }
+    }
+
+    /**
+     * Answers the checkpoint of {@code run} and arms a window for it by the present rule. The caller
+     * saves the program and the build record first, so that push holds both.
+     */
+    static Checkpoint checkpoint(Run<?, ?> run, String runId, FlowExecution execution) {
+        if (VarroaSecretsMark.isStopped(run)) {
+            return Checkpoint.refused(CAUSE_STATE_DROPPED);
+        }
+        RunStatePusher pusher = pusherFor(run, runId);
+        return pusher == null ? Checkpoint.refused(CAUSE_NO_RUN_STATE) : pusher.checkpoint(execution);
+    }
+
+    /** Package-private for testing. */
+    Checkpoint checkpoint(FlowExecution execution) {
+        if (stopped.get()) {
+            return Checkpoint.refused(stopCause);
+        }
+        if (!durableEnough(execution)) {
+            return Checkpoint.refused(CAUSE_DURABILITY);
+        }
+        // A window that already counted its generation can still read files, so only the next one counts.
+        long generation = stateGen.get() + 1;
+        armWindow();
+        return Checkpoint.at(pusherEpoch(), generation);
+    }
+
+    /** The cause that the pushes of {@code run} stopped, or the empty string. */
+    static String stopCauseOf(Run<?, ?> run, String runId) {
+        if (VarroaSecretsMark.isStopped(run)) {
+            return CAUSE_STATE_DROPPED;
+        }
+        RunStatePusher pusher = PUSHERS.get(runId);
+        return pusher != null && pusher.stopped.get() ? pusher.stopCause : "";
+    }
+
+    /** The epoch of this process. */
+    static long pusherEpoch() {
+        long override = epochOverrideForTesting;
+        return override != 0L ? override : PUSHER_EPOCH;
+    }
+
+    /** Gives this process another epoch, or its own epoch for 0. Package-private for testing. */
+    static void setEpochForTesting(long epoch) {
+        epochOverrideForTesting = epoch;
+    }
+
     /** The run's pusher, created on the first schedule, or null when the gate is off. */
     private static RunStatePusher pusherFor(Run<?, ?> run, String runId) {
         if (run == null || runId == null || runId.isEmpty()) {
@@ -287,13 +371,21 @@ public final class RunStatePusher {
             return;
         }
         synchronized (spoolLock) {
-            stopped.set(true);
+            stop(CAUSE_STATE_DROPPED);
             spool.deleteRunStateRecords(runId);
         }
         retryDelayMillis.set(WINDOW_MILLIS);
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(RETAINED_MAX_MILLIS);
         Timer.get().schedule(this::logNotStored, 0L, TimeUnit.MILLISECONDS);
         Timer.get().schedule(() -> runDrop(deadline), 0L, TimeUnit.MILLISECONDS);
+    }
+
+    /** Ends the pushes. The first cause stays. */
+    private synchronized void stop(String cause) {
+        if (stopCause == null) {
+            stopCause = cause;
+        }
+        stopped.set(true);
     }
 
     /** Runs on a timer thread, because the log of a build that Jenkins loads is not open yet. */
@@ -362,7 +454,7 @@ public final class RunStatePusher {
         body.put("run_id", runId);
         body.put("job_path", jobPath);
         body.put("build_number", buildNumber);
-        body.put("pusher_epoch", PUSHER_EPOCH);
+        body.put("pusher_epoch", pusherEpoch());
         body.put("drop", true);
         body.put("gzip_base64", "");
         return body;
@@ -393,7 +485,7 @@ public final class RunStatePusher {
         // reader can use one. A record left here would survive every
         // restart, because the stopped pusher replays nothing.
         synchronized (pusher.spoolLock) {
-            pusher.stopped.set(true);
+            pusher.stop(CAUSE_NO_RUN_STATE);
             try {
                 pusher.spool.deleteRunStateRecords(runId);
             } catch (RuntimeException e) {
@@ -974,7 +1066,7 @@ public final class RunStatePusher {
         if (REASON_STATE_CAP.equals(answer.reason) || REASON_FOREIGN_RUN.equals(answer.reason)) {
             spool.acknowledgeRunState(runId, spoolId);
             PluginCounters.increment(PluginCounters.RUN_STATE_REFUSED);
-            stopped.set(true);
+            stop(answer.reason);
             LOGGER.log(Level.WARNING, "RunStatePusher: run {0} stops replicating state ({1}).",
                     new Object[] {runId, answer.reason});
             return false;
@@ -1036,7 +1128,7 @@ public final class RunStatePusher {
         body.put("total", total);
         body.put("raw_size", rawSize);
         body.put("object_size", objectSize);
-        body.put("pusher_epoch", PUSHER_EPOCH);
+        body.put("pusher_epoch", pusherEpoch());
         body.put("created_at_millis", System.currentTimeMillis());
         body.put("gzip_base64", Base64.getEncoder().encodeToString(gzip));
         return body;

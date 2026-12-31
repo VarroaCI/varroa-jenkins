@@ -1,0 +1,386 @@
+package org.jenkinsci.plugins.varroamiteauth;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.ListenableFuture;
+
+import hudson.model.Run;
+import hudson.model.TaskListener;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.zip.GZIPInputStream;
+
+import org.jenkinsci.plugins.varroamiteauth.StubLoopback.Recorded;
+import org.jenkinsci.plugins.varroamiteauth.StubLoopback.Reply;
+import org.jenkinsci.plugins.varroamiteauth.secrets.VarroaSecretsMark;
+import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
+import org.jenkinsci.plugins.workflow.flow.FlowExecution;
+import org.jenkinsci.plugins.workflow.flow.FlowExecutionList;
+import org.jenkinsci.plugins.workflow.job.WorkflowJob;
+import org.jenkinsci.plugins.workflow.job.WorkflowRun;
+import org.jenkinsci.plugins.workflow.steps.StepContext;
+import org.jenkinsci.plugins.workflow.steps.StepExecution;
+import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.JenkinsSessionRule;
+
+import net.sf.json.JSONObject;
+
+/**
+ * Drives the agent task step against a stub of the mite. The stub answers each kind from its own
+ * function, and the harness counts the requests.
+ *
+ * <p>{@link #direct} runs one execution with a mock of its step context, so a test can hold or fail the
+ * save of the program. The other tests run a real pipeline.
+ */
+public final class TaskStepHarness {
+
+    static final String RUN_ID = "018f2a00-0000-7000-8000-00000000aaaa";
+    static final String TASK_RUN = "018f2a00-0000-7000-8000-00000000bbbb";
+
+    private static final String STEP_ID = "018f2a00-0000-4000-8000-00000000cccc";
+    private static final Path CONTRACT = Path.of("..", "internal", "recordstore", "testdata", "agenttask_step");
+
+    /** The delay between two calls of a step under test. */
+    static final long DELAY_MILLIS = 50L;
+    static final long TWO_MINUTES = 120_000L;
+
+    final StubLoopback stub = new StubLoopback();
+
+    volatile Function<JSONObject, Reply> onStart = body -> running();
+    volatile Function<JSONObject, Reply> onStatus = body -> running();
+    volatile Function<JSONObject, Reply> onCancel = body -> running();
+
+    void start(Path tokenDir) throws IOException {
+        stub.setTaskResponder(body -> {
+            switch (body.getString("kind")) {
+                case "task_start":
+                    return onStart.apply(body);
+                case "task_status":
+                    return onStatus.apply(body);
+                default:
+                    return onCancel.apply(body);
+            }
+        });
+        stub.start();
+        VarroaCrossTenantOps.setClientForTesting(stub.client(tokenDir.resolve("token")));
+        RunStatePusher.setActivationUrlForTesting(stub.baseUrl());
+        limit(TWO_MINUTES);
+    }
+
+    /** Sets the limit of a start and of the {@code NOT_READY} answers in a row. */
+    static void limit(long millis) {
+        VarroaPollPolicy.setTaskBoundsForTesting(millis, DELAY_MILLIS);
+    }
+
+    void stop() {
+        VarroaCrossTenantOps.setClientForTesting(null);
+        VarroaPollPolicy.resetBoundsForTesting();
+        RunStatePusher.setEpochForTesting(0L);
+        stub.release();
+        stub.stop();
+    }
+
+    /**
+     * Runs one Jenkins session with the stub. The stub starts first, because a build resumes while Jenkins
+     * starts. The recorded requests of an earlier session stay. The sessions share one JVM, so an execution of
+     * an ended session would still send its requests to the stub of the next one. This method ends each of them.
+     */
+    void session(JenkinsSessionRule sessions, Path tokenDir, JenkinsSessionRule.Step step) throws Throwable {
+        start(tokenDir);
+        try {
+            List<StepExecution> old = new ArrayList<>();
+            sessions.then(j -> {
+                step.run(j);
+                for (FlowExecution program : FlowExecutionList.get()) {
+                    old.addAll(program.getCurrentExecutions(false).get(30, TimeUnit.SECONDS));
+                }
+            });
+            // A test device: it proves nothing about the callbacks of an execution when Jenkins stops.
+            Field finished = VarroaAgentTaskExecution.class.getDeclaredField("finished");
+            finished.setAccessible(true);
+            for (StepExecution execution : old) {
+                if (execution instanceof VarroaAgentTaskExecution) {
+                    synchronized (execution) {
+                        finished.setBoolean(execution, true);
+                    }
+                }
+            }
+        } finally {
+            stop();
+        }
+    }
+
+    /**
+     * Compares a request with its file in the test data of the recorder, which sends the same bytes. A step
+     * makes a random step id, so the file holds {@link #STEP_ID}. On a slow machine a push can come before the
+     * checkpoint, so the file always holds the generation 1. With {@code -Dvarroa.record=true} it writes the file.
+     */
+    static void assertContract(String file, String body) throws IOException {
+        String stepId = JSONObject.fromObject(body).getString("step_id");
+        String want = body.replace(stepId, STEP_ID)
+                .replaceFirst("\"state_generation\":[1-9][0-9]*", "\"state_generation\":1") + "\n";
+        Path path = CONTRACT.resolve(file);
+        if (Boolean.getBoolean("varroa.record")) {
+            Files.createDirectories(CONTRACT);
+            Files.writeString(path, want);
+        }
+        assertEquals(path.toString(), Files.readString(path), want);
+    }
+
+    // ---- The answers of the recorder ----
+
+    static Reply row(String admission, String fields) {
+        return new Reply(200, "{\"kind\":\"task_status\",\"task\":{\"admission\":\"" + admission + "\""
+                + (fields.isEmpty() ? "" : "," + fields) + "}}");
+    }
+
+    static Reply pending() {
+        return row("pending", "");
+    }
+
+    static Reply state(String state, String fields) {
+        return row("accepted", "\"state\":\"" + state + "\",\"task_run\":\"" + TASK_RUN
+                + "\",\"task\":\"review\",\"tenant\":\"alpha\",\"url\":\"http://varroa.test/r\""
+                + (fields.isEmpty() ? "" : "," + fields));
+    }
+
+    static Reply running() {
+        return state("running", "");
+    }
+
+    static Reply completed(String result) {
+        return state("completed", "\"exit_code\":0,\"started_at\":\"2026-01-01T00:00:00Z\","
+                + "\"ended_at\":\"2026-01-01T00:01:00Z\"" + (result == null ? "" : ",\"result\":" + result));
+    }
+
+    static Reply reason(String reason) {
+        return new Reply(200, "{\"kind\":\"task_start\",\"reason_code\":\"" + reason
+                + "\",\"message\":\"the text of the recorder\"}");
+    }
+
+    static Reply code(String code) {
+        return new Reply(200, "{\"kind\":\"task_start\",\"code\":\"" + code + "\",\"error\":\"the text of the fault\"}");
+    }
+
+    // ---- The requests ----
+
+    List<JSONObject> starts() {
+        return bodies(MiteLoopbackClient.TASK_START_PATH);
+    }
+
+    List<JSONObject> statuses() {
+        return bodies(MiteLoopbackClient.TASK_STATUS_PATH);
+    }
+
+    List<JSONObject> cancels() {
+        return bodies(MiteLoopbackClient.TASK_CANCEL_PATH);
+    }
+
+    private List<JSONObject> bodies(String path) {
+        return stub.bodiesFor(path).stream().map(JSONObject::fromObject).toList();
+    }
+
+    /** The text of the newest push of the file {@code name} of the build at {@code generation} or later, or null. */
+    String pushed(String name, long epoch, long generation) throws IOException {
+        String found = null;
+        for (Recorded push : stub.requestsFor(StubLoopback.RUN_STATE_PATH)) {
+            String path = push.headers.get("X-Varroa-Relpath");
+            if (path != null && path.endsWith(name.replace("/", "%2F"))
+                    && Long.parseLong(push.headers.get("X-Varroa-Pusher-Epoch")) == epoch
+                    && Long.parseLong(push.headers.get("X-Varroa-State-Gen")) >= generation) {
+                try (GZIPInputStream in = new GZIPInputStream(new ByteArrayInputStream(push.bytes))) {
+                    found = new String(in.readAllBytes(), StandardCharsets.ISO_8859_1);
+                }
+            }
+        }
+        return found;
+    }
+
+    /** Whether both files of the checkpoint of {@code start} arrived, as the recorder checks it. */
+    boolean holdsCheckpoint(JSONObject start) {
+        try {
+            long epoch = start.getLong("state_epoch");
+            long generation = start.getLong("state_generation");
+            return pushed(RunStatePusher.BUILD_XML, epoch, generation) != null
+                    && pushed(RunStatePusher.PROGRAM_DAT, epoch, generation) != null;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    // ---- The builds ----
+
+    static WorkflowJob job(JenkinsRule j, String name, String script) throws Exception {
+        WorkflowJob job = j.jenkins.createProject(WorkflowJob.class, name);
+        job.setDefinition(new CpsFlowDefinition(script, true));
+        return job;
+    }
+
+    /** Starts a build that has a run id of the ledger. */
+    static WorkflowRun build(WorkflowJob job, String runId) throws Exception {
+        return job.scheduleBuild2(0, StubLoopback.runId(runId)).waitForStart();
+    }
+
+    static WorkflowRun build(JenkinsRule j, String name, String script) throws Exception {
+        return build(job(j, name, script), RUN_ID);
+    }
+
+    /** A build that runs and calls no step of this plugin. It is the build of a {@link #direct} execution. */
+    static WorkflowRun idleBuild(JenkinsRule j, String name) throws Exception {
+        WorkflowRun run = build(j, name, "sleep 3600");
+        j.waitForMessage("Sleeping for", run);
+        return run;
+    }
+
+    static String buildRecord(Run<?, ?> run) throws IOException {
+        return Files.readString(run.getRootDir().toPath().resolve("build.xml"));
+    }
+
+    /** The first build of the job {@code name}, which this session loaded. */
+    static WorkflowRun loaded(JenkinsRule j, String name) {
+        return j.jenkins.getItemByFullName(name, WorkflowJob.class).getBuildByNumber(1);
+    }
+
+    /** A copy of the build record and of the flow program, as one push of the mesh holds them. */
+    static final class Copy {
+        private final byte[] record;
+        private final byte[] program;
+
+        private Copy(byte[] record, byte[] program) {
+            this.record = record;
+            this.program = program;
+        }
+
+        static Copy of(Run<?, ?> run) throws IOException {
+            Path dir = run.getRootDir().toPath();
+            return new Copy(Files.readAllBytes(dir.resolve("build.xml")), Files.readAllBytes(dir.resolve("program.dat")));
+        }
+
+        /** Gives the first build of {@code job} the record of {@code record} and the program of {@code program}. */
+        static void restore(JenkinsSessionRule sessions, String job, Copy record, Copy program) throws IOException {
+            Path dir = sessions.getHome().toPath().resolve("jobs/" + job + "/builds/1");
+            Files.write(dir.resolve("build.xml"), record.record);
+            Files.write(dir.resolve("program.dat"), program.program);
+        }
+
+        /** Whether the saved program of {@code run} holds {@code text}. */
+        static boolean holds(Run<?, ?> run, String text) {
+            try {
+                return of(run).programHolds(text);
+            } catch (IOException e) {
+                return true;
+            }
+        }
+
+        boolean programHolds(String text) {
+            return new String(program, StandardCharsets.ISO_8859_1).contains(text);
+        }
+    }
+
+    /** Copies the files of {@code run} when its saved program is in {@code phase}. */
+    static Copy copyIn(Run<?, ?> run, VarroaAgentTaskExecution.Phase phase) throws Exception {
+        Copy[] copy = new Copy[1];
+        await("program in " + phase, () -> {
+            try {
+                copy[0] = Copy.of(run);
+                return copy[0].programHolds(phase.name());
+            } catch (IOException e) {
+                return false;
+            }
+        });
+        return copy[0];
+    }
+
+    /** Marks the build record as one that read an engine value, so Jenkins drops the state at the load. */
+    static void dropAtLoad(JenkinsSessionRule sessions, String job) throws IOException {
+        Path record = sessions.getHome().toPath().resolve("jobs/" + job + "/builds/1/build.xml");
+        String mark = "<" + VarroaSecretsMark.class.getName() + "><read>true</read><stopped>false</stopped></"
+                + VarroaSecretsMark.class.getName() + ">";
+        Files.writeString(record, Files.readString(record).replaceFirst("<actions>", "<actions>" + mark));
+    }
+
+    /** The live execution of the step of {@code run}. */
+    static VarroaAgentTaskExecution executionOf(WorkflowRun run) throws Exception {
+        for (StepExecution step : run.getExecution().getCurrentExecutions(false).get(30, TimeUnit.SECONDS)) {
+            if (step instanceof VarroaAgentTaskExecution) {
+                return (VarroaAgentTaskExecution) step;
+            }
+        }
+        throw new AssertionError("the build has no live step");
+    }
+
+    static void await(String what, BooleanSupplier condition) throws InterruptedException {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        while (!condition.getAsBoolean()) {
+            assertTrue("no " + what + " in 60 seconds", System.nanoTime() < end);
+            Thread.sleep(20);
+        }
+    }
+
+    /** One execution of the step with a mock of its context. */
+    static final class Direct {
+        final VarroaAgentTaskExecution execution;
+        final CompletableFuture<Object> outcome = new CompletableFuture<>();
+        final Run<?, ?> run;
+
+        private Direct(WorkflowRun run, boolean propagate, Supplier<ListenableFuture<Void>> saves) throws Exception {
+            this.run = run;
+            StepContext context = mock(StepContext.class);
+            when(context.get(Run.class)).thenAnswer(i -> run);
+            when(context.get(FlowExecution.class)).thenReturn(run.getExecution());
+            when(context.get(TaskListener.class)).thenReturn(TaskListener.NULL);
+            when(context.saveState()).thenAnswer(i -> saves.get());
+            doAnswer(i -> outcome.complete(i.getArgument(0))).when(context).onSuccess(any());
+            doAnswer(i -> outcome.completeExceptionally(i.getArgument(0))).when(context).onFailure(any());
+            execution = new VarroaAgentTaskExecution(context, "review", Map.of("pr", "7"), propagate);
+        }
+
+        /** The failure of the step. */
+        Throwable failure() throws Exception {
+            return outcome.handle((value, failure) -> {
+                assertTrue("the step answered " + value, failure != null);
+                return failure;
+            }).get(60, TimeUnit.SECONDS);
+        }
+
+        boolean hasEntry() {
+            return VarroaTaskWaitAction.entries(run).stream()
+                    .anyMatch(e -> e.executionId.equals(execution.taskStepId()));
+        }
+
+        /** Starts the execution, which must not end the step. */
+        Direct started() throws Exception {
+            assertEquals(false, execution.start());
+            return this;
+        }
+    }
+
+    static Direct direct(WorkflowRun run, boolean propagate, Supplier<ListenableFuture<Void>> saves) throws Exception {
+        // Jenkins does not know such an execution, so the periodic work would cancel it as a lost one.
+        new VarroaTaskWaitWork.Stopping().onBeforeShutdown();
+        return new Direct(run, propagate, saves);
+    }
+
+    static Direct direct(WorkflowRun run) throws Exception {
+        return direct(run, true, () -> Futures.immediateFuture(null));
+    }
+}

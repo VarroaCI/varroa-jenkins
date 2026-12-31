@@ -6151,8 +6151,7 @@ components:
                   type: string
                 followUps:
                   description: The events that start a run for an open pull request
-                    of the task with no person. The cause pipeline has no effect until
-                    Varroa has the pipeline step that starts a task.
+                    of the task with no person.
                   properties:
                     causes:
                       items:
@@ -6236,8 +6235,7 @@ components:
               jobs:
                 description: The job paths of the Tenant that a pipeline trigger allows.
                   An entry that ends with /* matches each job below that folder. An
-                  empty list matches each job of the Tenant. The trigger has no effect
-                  until Varroa has the pipeline step that starts a task.
+                  empty list matches each job of the Tenant.
                 items:
                   minLength: 1
                   type: string

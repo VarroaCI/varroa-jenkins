@@ -41,7 +41,7 @@ Make these decisions in this order. Then call `create_agent_task`.
 5. **Credential.** For a host that needs a key, name a Secret or a declaration in `credential` of the reach entry. The sandbox never holds the key. See [A key for a host](#a-key-for-a-host).
 6. **Outputs.** Turn on only what the task must write. A run cannot write anything else.
 7. **Limits.** Set `timeout`, `cpu`, and `memory` for a program that builds or tests code. The defaults are small.
-8. **Triggers.** A start by hand needs no trigger. Add one for a schedule, a webhook, a forge event, or a failed pipeline run. The type `pipeline` names the jobs whose builds can start the task. It has no effect until the pipeline step exists, so do not offer it as a way to start a task.
+8. **Triggers.** A start by hand needs no trigger. Add one for a schedule, a webhook, a forge event, or a failed pipeline run. The type `pipeline` names the jobs whose builds can start the task with the step `varroa.agentTask(task: '<name>')`.
 
 The credential for the workspace is read-only. It clones the repository. Do not expect it to read an issue or a comment. When the request is an issue, read the issue yourself and put its text into `inputs.prompt`.
 
@@ -196,7 +196,7 @@ A run can change a pull request that an earlier run of the same task opened.
 3. Never start a second task run to correct a pull request that a run opened.
 4. Wait for the run as the table above says. Read the rows of the pull request with `list_agent_task_runs`.
 
-A task with the block `outputs.pullRequest.followUps` starts up to three rounds by itself after a failed build, a review that requests changes, or a conflict with the target branch, as its `causes` say. Then a person must ask for the next change. The cause `pipeline` has no effect until the pipeline step exists.
+A task with the block `outputs.pullRequest.followUps` starts up to three rounds by itself after a failed build, a review that requests changes, or a conflict with the target branch, as its `causes` say. Then a person must ask for the next change.
 
 - `waiting_approval` means that a person must approve the commits. Give the person the `url` of the approval.
 - A 409 with a run id means that this run must end first. Wait for it, then try again.

@@ -201,8 +201,8 @@ A push of Varroa to the branch of the pull request starts no check.
 
 ### The cause pipeline
 
-This cause has no effect until the pipeline step exists. A build of the branch of the pull
-request can then start a round. The task also needs a trigger of the type `pipeline`.
+A build of the branch of the pull request can start a round with the
+[pipeline step](../config/agent-task-step.md). The task also needs a trigger of the type `pipeline`.
 
 - The build must run at the last commit that Varroa pushed. The pull request must be open
   at that commit.

@@ -85,10 +85,9 @@ gives.
 
 ## A run that a build starts
 
-A run that a pipeline build starts has the field `startedBy`. No pipeline step
-starts a run yet, so the field is absent on each run. The field is in the run list,
-in the run detail, and in the session of the run. Your right on the build decides
-its content.
+The [pipeline step](../config/agent-task-step.md) starts a run from a build. Such a
+run has the field `startedBy`. The field is in the run list, in the run detail, and in
+the session of the run. Your right on the build decides its content.
 
 | Your right | `startedBy` |
 |---|---|

@@ -190,8 +190,7 @@ type AgentTaskEnv struct {
 type AgentTaskTrigger struct {
 	// Type selects what starts a run: a person, a schedule, a request to the
 	// webhook path of the task, a forge event, an event of Varroa, or a build of
-	// the tenant. The type pipeline has no effect until Varroa has the pipeline
-	// step that starts a task.
+	// the tenant.
 	// +kubebuilder:validation:Enum=manual;cron;webhook;forge;platform;pipeline
 	Type string `json:"type"`
 	// Schedule is the five-field cron schedule of a cron trigger, such as
@@ -375,8 +374,7 @@ type AgentTaskPullRequest struct {
 // AgentTaskFollowUps lists the events that start a run for an open pull request of the
 // task with no person.
 type AgentTaskFollowUps struct {
-	// Causes are the events. The cause pipeline has no effect until Varroa has the
-	// pipeline step that starts a task.
+	// Causes are the events.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:items:Enum=build_failed;changes_requested;conflict;pipeline
 	// +listType=set

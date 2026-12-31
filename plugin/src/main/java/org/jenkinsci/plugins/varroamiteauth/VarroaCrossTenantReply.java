@@ -1,6 +1,6 @@
 package org.jenkinsci.plugins.varroamiteauth;
 
-import groovy.json.JsonSlurper;
+import groovy.json.JsonSlurperClassic;
 
 import java.util.Map;
 
@@ -52,7 +52,8 @@ final class VarroaCrossTenantReply {
         }
         Map<String, Object> parsed;
         try {
-            Object decoded = new JsonSlurper().parseText(resp.body);
+            // JsonSlurper wraps an integer of more than 64 bits to another number.
+            Object decoded = new JsonSlurperClassic().parseText(resp.body);
             parsed = (decoded instanceof Map) ? (Map<String, Object>) decoded : NO_FIELDS;
         } catch (Exception e) {
             return new VarroaCrossTenantReply(CODE_UNAVAILABLE, "the reply did not decode", NO_FIELDS);

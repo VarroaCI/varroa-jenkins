@@ -1,5 +1,7 @@
 package org.jenkinsci.plugins.varroamiteauth;
 
+import groovy.json.JsonOutput;
+
 import net.sf.json.JSONObject;
 
 import java.io.IOException;
@@ -11,6 +13,7 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -66,6 +69,9 @@ public class MiteLoopbackClient {
     private static final String CROSSTENANT_STATUS_PATH = "/v1/cross-tenant/status";
     private static final String CROSSTENANT_ARTIFACT_PATH = "/v1/cross-tenant/artifact";
     private static final String CROSSTENANT_LOCK_PATH = "/v1/cross-tenant/lock";
+    static final String TASK_START_PATH = "/v1/cross-tenant/task/start";
+    static final String TASK_STATUS_PATH = "/v1/cross-tenant/task/status";
+    static final String TASK_CANCEL_PATH = "/v1/cross-tenant/task/cancel";
 
     private final String baseUrl;
     private final LoopbackTokenFile tokenFile;
@@ -462,6 +468,47 @@ public class MiteLoopbackClient {
         body.put("name", name);
         body.put("run_id", runId);
         return post(CROSSTENANT_LOCK_PATH, body.toString());
+    }
+
+    /**
+     * Kind {@code task_start}, route {@code /v1/cross-tenant/task/start}. The two state numbers are the
+     * checkpoint of the calling step. The body never names a task run or a tenant.
+     */
+    public Response taskStart(String callerJobPath, String callerRunId, String stepId, int attempt,
+            long stateEpoch, long stateGeneration, String task, Map<String, String> inputs, boolean wait,
+            String stageId) {
+        Map<String, Object> body = taskBody("task_start", callerJobPath, callerRunId, stepId, attempt);
+        body.put("state_epoch", stateEpoch);
+        body.put("state_generation", stateGeneration);
+        body.put("task", task);
+        body.put("inputs", inputs);
+        body.put("wait", wait);
+        body.put("stage_id", stageId);
+        return post(TASK_START_PATH, JsonOutput.toJson(body));
+    }
+
+    /** Kind {@code task_status}, route {@code /v1/cross-tenant/task/status}. */
+    public Response taskStatus(String callerJobPath, String callerRunId, String stepId, int attempt) {
+        return post(TASK_STATUS_PATH, JsonOutput.toJson(
+                taskBody("task_status", callerJobPath, callerRunId, stepId, attempt)));
+    }
+
+    /** Kind {@code task_cancel}, route {@code /v1/cross-tenant/task/cancel}. */
+    public Response taskCancel(String callerJobPath, String callerRunId, String stepId, int attempt) {
+        return post(TASK_CANCEL_PATH, JsonOutput.toJson(
+                taskBody("task_cancel", callerJobPath, callerRunId, stepId, attempt)));
+    }
+
+    /** {@link JSONObject} reads a text such as "[1]" or "null" as JSON, so these bodies use {@link JsonOutput}. */
+    private static Map<String, Object> taskBody(String kind, String callerJobPath, String callerRunId,
+            String stepId, int attempt) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("kind", kind);
+        body.put("caller_job_path", callerJobPath);
+        body.put("caller_run_id", callerRunId);
+        body.put("step_id", stepId);
+        body.put("attempt", attempt);
+        return body;
     }
 
     /** Adds {@code target_tenant} to a lock body only when the caller names another owner. */

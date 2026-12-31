@@ -10,4 +10,13 @@
     <Class name="org.jenkinsci.plugins.varroamiteauth.HttpActivityFilter"/>
     <Bug pattern="ST_WRITE_TO_STATIC_FROM_INSTANCE_METHOD"/>
   </Match>
+  <!-- A restored execution sets both fields before it reads them: onResume, beginStart, and stop write them. No value of an earlier process applies. -->
+  <Match>
+    <Class name="org.jenkinsci.plugins.varroamiteauth.VarroaAgentTaskExecution"/>
+    <Or>
+      <Field name="operation"/>
+      <Field name="phaseSinceNanos"/>
+    </Or>
+    <Bug pattern="SE_TRANSIENT_FIELD_NOT_RESTORED"/>
+  </Match>
 </FindBugsFilter>

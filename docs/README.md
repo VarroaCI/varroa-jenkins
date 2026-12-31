@@ -53,6 +53,7 @@ Commands use `kubectl` and `helm`. Replace values in `<angle-brackets>` before r
 - [Cross-tenant pipelines](config/cross-tenant-pipelines.md)
 - [Build cache for pipelines](config/build-cache.md)
 - [Secrets in a pipeline](config/pipeline-secrets.md)
+- [Agent tasks in a pipeline](config/agent-task-step.md)
 
 ## Security
 

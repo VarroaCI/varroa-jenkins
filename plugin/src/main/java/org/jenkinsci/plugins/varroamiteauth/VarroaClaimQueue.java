@@ -11,6 +11,7 @@ import org.jenkinsci.plugins.workflow.cps.replay.ReplayCause;
 import java.io.IOException;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -852,7 +853,7 @@ public class VarroaClaimQueue {
         if (action.getNumberConflict() > 0) {
             body.put("number_conflict", action.getNumberConflict());
         }
-        if (scriptReplacedInJenkinsPage(item)) {
+        if (scriptReplacedInJenkinsPage(item.getCauses())) {
             body.put("script_replaced", true);
         }
         return body;
@@ -869,10 +870,10 @@ public class VarroaClaimQueue {
      * carries the Jenkins restart cause, so a {@link VarroaRestartCause}
      * excludes it here.
      */
-    private static boolean scriptReplacedInJenkinsPage(Queue.Item item) {
+    static boolean scriptReplacedInJenkinsPage(List<Cause> causes) {
         boolean restarted = false;
         boolean byVarroa = false;
-        for (Cause cause : item.getCauses()) {
+        for (Cause cause : causes) {
             if (cause instanceof ReplayCause) {
                 return true;
             }

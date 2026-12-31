@@ -66,6 +66,102 @@ public class RunStatePusherTest {
         return new RunSpool(tmp.newFolder(name).toPath(), RunSpool.DEFAULT_CAP_BYTES);
     }
 
+    // ---- The checkpoint ----
+
+    private Path rootWithFiles(String name) throws Exception {
+        Path rootDir = tmp.newFolder(name).toPath();
+        Files.writeString(rootDir.resolve(RunStatePusher.BUILD_XML), "<build/>");
+        Files.writeString(rootDir.resolve(RunStatePusher.PROGRAM_DAT), "program-bytes");
+        return rootDir;
+    }
+
+    private static FlowExecution executionAt(FlowDurabilityHint level) {
+        FlowExecution execution = mock(FlowExecution.class);
+        when(execution.getDurabilityHint()).thenReturn(level);
+        return execution;
+    }
+
+    /**
+     * A push that runs at the request does not count, because it can have read a file before it. The
+     * checkpoint names the next push, and the request arms that push.
+     */
+    @Test
+    public void checkpointNamesALaterPush() throws Exception {
+        CountDownLatch posting = new CountDownLatch(1);
+        CountDownLatch go = new CountDownLatch(1);
+        FakeSender sender = new FakeSender();
+        RunStatePusher.RunStateSender held = (url, body) -> {
+            posting.countDown();
+            try {
+                go.await(30, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return sender.post(url, body);
+        };
+        RunStatePusher pusher = newPusher(rootWithFiles("run-cp"), held, newSpool("spool-cp"));
+        FlowExecution execution = executionAt(FlowDurabilityHint.MAX_SURVIVABILITY);
+
+        RunStatePusher.Checkpoint idle = pusher.checkpoint(execution);
+        assertEquals("an idle pusher names its next push", 1L, idle.generation);
+        assertEquals(RunStatePusher.PUSHER_EPOCH, idle.epoch);
+        assertEquals("two requests before one push share it", 1L, pusher.checkpoint(execution).generation);
+
+        assertTrue(posting.await(30, TimeUnit.SECONDS));
+        assertEquals("the push 1 already runs", 2L, pusher.checkpoint(execution).generation);
+        go.countDown();
+        waitUntil(() -> sender.distinctStateGens().contains(2L), 10_000);
+    }
+
+    /** Each refusal has its cause and no numbers, and the cause stays after a second call. */
+    @Test
+    public void checkpointTests() throws Exception {
+        FlowExecution durable = executionAt(FlowDurabilityHint.MAX_SURVIVABILITY);
+        for (String cause : List.of(RunStatePusher.REASON_STATE_CAP, RunStatePusher.REASON_FOREIGN_RUN)) {
+            RunStatePusher pusher = newPusher(rootWithFiles("run-" + cause),
+                    (url, body) -> RunStatePusher.RunStateSender.Answer.refused(cause, 0), newSpool("spool-" + cause));
+            pusher.runWindow();
+            assertRefused(cause, pusher, durable);
+        }
+        for (FlowDurabilityHint level : List.of(FlowDurabilityHint.PERFORMANCE_OPTIMIZED,
+                FlowDurabilityHint.SURVIVABLE_NONATOMIC)) {
+            assertRefused(RunStatePusher.CAUSE_DURABILITY,
+                    newPusher(rootWithFiles("run-" + level), new FakeSender(), newSpool("spool-" + level)),
+                    executionAt(level));
+        }
+        assertEquals("a controller that stores no run state", RunStatePusher.CAUSE_NO_RUN_STATE,
+                RunStatePusher.checkpoint(null, RUN_ID, durable).refused);
+
+        RunStatePusher ended = newPusher(rootWithFiles("run-ended"), new FakeSender(), newSpool("spool-ended"));
+        RunStatePusher.putForTesting(RUN_ID, ended);
+        RunStatePusher.remove(RUN_ID);
+        assertRefused(RunStatePusher.CAUSE_NO_RUN_STATE, ended, durable);
+    }
+
+    /** The state is dropped after the checkpoint was given: no later request gets one. */
+    @Test
+    public void stoppedPusherGivesNoCheckpoint() throws Exception {
+        FakeSender sender = new FakeSender();
+        RunStatePusher pusher = newPusher(rootWithFiles("run-drop"), sender, newSpool("spool-drop"));
+        FlowExecution execution = executionAt(FlowDurabilityHint.MAX_SURVIVABILITY);
+        assertEquals(1L, pusher.checkpoint(execution).generation);
+
+        pusher.startDrop();
+
+        assertRefused(RunStatePusher.CAUSE_STATE_DROPPED, pusher, execution);
+        pusher.runWindow();
+        assertFalse("a stopped pusher makes no push", sender.distinctStateGens().contains(1L));
+    }
+
+    private static void assertRefused(String cause, RunStatePusher pusher, FlowExecution execution) {
+        for (int call = 0; call < 2; call++) {
+            RunStatePusher.Checkpoint refused = pusher.checkpoint(execution);
+            assertEquals(cause, refused.refused);
+            assertEquals(0L, refused.epoch);
+            assertEquals(0L, refused.generation);
+        }
+    }
+
     // ---- 9.1 ----
 
     @Test

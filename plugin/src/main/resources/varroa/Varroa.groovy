@@ -50,6 +50,16 @@ class Varroa implements Serializable {
         return script.varroaWithSecrets(args) { body() }
     }
 
+    /**
+     * Starts an agent task of this tenant, waits for its end, and returns its
+     * handle. The bridge checks the names of the arguments first, because
+     * Jenkins can discard an unknown one.
+     */
+    def agentTask(Map args = [:]) {
+        org.jenkinsci.plugins.varroamiteauth.VarroaCrossTenantBridge.checkTaskArguments(args)
+        return new VarroaTaskHandle(script.varroaAgentTask(args), script)
+    }
+
     /** Attaches one summary line to this run, cut at 512 bytes. */
     def summary(String text) {
         script.varroaSummary(text)

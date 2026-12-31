@@ -8947,7 +8947,6 @@ AgentTaskSpecInput:
             description: >-
               The job paths of the Tenant that a pipeline trigger allows. An entry that ends with /*
               matches each job below that folder. An empty list matches each job of the Tenant.
-              The trigger has no effect until Varroa has the pipeline step that starts a task.
             items: {type: string, minLength: 1}
     workspace:
       type: object
@@ -9010,8 +9009,7 @@ AgentTaskSpecInput:
             followUps:
               type: object
               description: >-
-                The events that start a run for an open pull request of the task with no person. The
-                cause pipeline has no effect until Varroa has the pipeline step that starts a task.
+                The events that start a run for an open pull request of the task with no person.
               required: [causes]
               properties:
                 causes:
