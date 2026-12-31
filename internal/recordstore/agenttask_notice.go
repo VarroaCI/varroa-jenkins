@@ -67,7 +67,8 @@ func (n *taskNotices) handle(ctx context.Context, data []byte) {
 	}
 }
 
-// taskNoticeDB is the pool in applyTaskNotice.
+// taskNoticeDB is a pool or a pooled connection that reads and that opens a
+// transaction for each write of a link.
 type taskNoticeDB interface {
 	taskDB
 	taskTxBeginner

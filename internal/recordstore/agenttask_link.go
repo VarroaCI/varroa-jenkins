@@ -86,7 +86,7 @@ const taskSessionFactsSQL = `
 // taskCopySQL sets the copy of the session facts f on a link row.
 const taskCopySQL = `
 	       state = f.state, skip_reason = f.skip_reason, exit_code = f.exit_code, error_code = f.error_code,
-	       pull_request_url = f.pull_request_url, started_at = f.started_at, ended_at = f.ended_at,
+	       pull_request_url = f.pull_request_url, started_at = f.started_at, ended_at = COALESCE(t.ended_at, f.ended_at),
 	       cancelled_by = f.cancelled_by, updated_at = clock_timestamp()`
 
 // linkTaskSession links session to the row of key. It is the only writer of
@@ -97,6 +97,10 @@ const taskCopySQL = `
 // A pending row becomes accepted, and it keeps its cancel request. A failed
 // admission never changes. The build of such a row does not know the task run,
 // so the same statement asks for its cancel in both wait modes.
+//
+// The lock of the session orders the link against the retention. Without it, the
+// retention can delete the session before the row names it, and the row then never
+// gets the result.
 func linkTaskSession(ctx context.Context, tx pgx.Tx, key taskRowKey, session uuid.UUID) (changed bool, err error) {
 	tag, err := tx.Exec(ctx, `
 		UPDATE varroa.run_agent_tasks t
@@ -108,7 +112,7 @@ func linkTaskSession(ctx context.Context, tx pgx.Tx, key taskRowKey, session uui
 		       cancel_reason = CASE t.admission WHEN '`+taskAdmissionPending+`' THEN t.cancel_reason ELSE '`+taskCancelLateStart+`' END,
 		       next_check_at = CASE t.admission WHEN '`+taskAdmissionPending+`' THEN t.next_check_at ELSE clock_timestamp() END,
 		       `+taskCopySQL+`
-		  FROM (`+taskSessionFactsSQL+` WHERE s.id = $4) AS f
+		  FROM (`+taskSessionFactsSQL+` WHERE s.id = $4 FOR KEY SHARE OF s) AS f
 		 WHERE t.run_id = $1 AND t.step_id = $2 AND t.attempt = $3
 		   AND t.session_id IS NULL AND t.admission <> '`+taskAdmissionAccepted+`' AND f.trigger_key = $5
 	`, key.runID, key.stepID, key.attempt, session, pipeapi.Key(key.runID.String(), key.stepID, key.attempt))
@@ -179,14 +183,15 @@ type taskOrphan struct {
 // not exist, and it then writes nothing.
 func repairTaskOrphan(ctx context.Context, tx pgx.Tx, o taskOrphan) (changed *taskRowOwner, runGone bool, err error) {
 	owner := taskRowOwner{runID: o.key.runID}
-	// The intent lock comes before the row, as in each other writer. The run
-	// must have both of its rows: the end of the run is read from varroa.runs.
+	// The locks of the intent and of the run come before the row, as in each other
+	// writer that inserts one. The lock of the run orders the insert against the
+	// retention, so no row stays without its run.
 	err = tx.QueryRow(ctx, `
 		SELECT i.cluster, i.tenant, i.job_path
 		  FROM varroa.run_intents i
+		  JOIN varroa.runs r ON r.run_id = i.run_id AND r.created_at = i.created_at
 		 WHERE i.run_id = $1 AND i.cluster = $2 AND i.tenant = $3
-		   AND EXISTS (SELECT 1 FROM varroa.runs r WHERE r.run_id = i.run_id AND r.created_at = i.created_at)
-		   FOR SHARE OF i
+		   FOR SHARE OF i, r
 	`, o.key.runID, o.cluster, o.tenant).Scan(&owner.cluster, &owner.tenant, &owner.jobPath)
 	exists := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -216,7 +221,8 @@ func repairTaskOrphan(ctx context.Context, tx pgx.Tx, o taskOrphan) (changed *ta
 		return nil, false, nil
 	}
 	if !exists {
-		// A row can outlive its run, and it then names the owner itself.
+		// The caller of the session can name another tenant than the run. The row
+		// then names the owner itself.
 		err := tx.QueryRow(ctx, `
 			SELECT cluster, tenant, job_path FROM varroa.run_agent_tasks
 			 WHERE run_id = $1 AND step_id = $2 AND attempt = $3

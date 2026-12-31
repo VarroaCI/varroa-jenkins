@@ -23,6 +23,7 @@ const tenantRetentionRoundBudget = 10000
 // *pgxpool.Conn and *pgxpool.Pool satisfy it.
 type maintTxDB interface {
 	maintDB
+	taskTxBeginner
 	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
@@ -43,9 +44,12 @@ type tenantPolicyRow struct {
 // claim ledger must outlive every run, so a run that is deleted here
 // never frees its number.
 //
+// It leaves out a run with a link row that is not final (taskRowFinalSQL). grace
+// is the confirmed-gone grace of that test.
+//
 // It deletes at most tenantRetentionJobBatch runs per job and budget runs
 // in total. It returns the number of runs it deleted.
-func deleteTenantExpiredRuns(ctx context.Context, db maintTxDB, store ObjectDeleter, now time.Time, storeRuns time.Duration, budget int) (int, error) {
+func deleteTenantExpiredRuns(ctx context.Context, db maintTxDB, store ObjectDeleter, now time.Time, storeRuns, grace time.Duration, budget int) (int, error) {
 	rows, err := db.Query(ctx, `
 		SELECT cluster, tenant, policy FROM varroa.tenant_placements
 		ORDER BY cluster, tenant
@@ -102,14 +106,14 @@ func deleteTenantExpiredRuns(ctx context.Context, db maintTxDB, store ObjectDele
 			}
 			limit := min(tenantRetentionJobBatch, budget-used)
 			cutoff := now.Add(-window)
-			runIDs, err := selectExpiredRunIDs(ctx, db, t.cluster, t.tenant, job, cutoff, limit)
+			runIDs, err := selectExpiredRunIDs(ctx, db, t.cluster, t.tenant, job, cutoff, grace, limit)
 			if err != nil {
 				return used, err
 			}
 			if len(runIDs) == 0 {
 				continue
 			}
-			n, err := purgeRunBatch(ctx, db, store, runIDs, cutoff)
+			n, err := purgeRunBatch(ctx, db, store, runIDs, cutoff, grace)
 			used += n
 			if err != nil {
 				return used, fmt.Errorf("purge tenant expired runs of %s/%s: %w", t.tenant, job, err)
@@ -148,13 +152,15 @@ func selectExpiredJobPaths(ctx context.Context, db maintDB, cluster, tenant stri
 }
 
 // selectExpiredRunIDs lists up to limit terminal runs of one job that are
-// older than cutoff, oldest first.
-func selectExpiredRunIDs(ctx context.Context, db maintDB, cluster, tenant, job string, cutoff time.Time, limit int) ([]string, error) {
+// older than cutoff, oldest first. It leaves out each held run before the limit
+// applies, so held runs never fill a batch.
+func selectExpiredRunIDs(ctx context.Context, db maintDB, cluster, tenant, job string, cutoff time.Time, grace time.Duration, limit int) ([]string, error) {
 	rows, err := db.Query(ctx, `
-		SELECT run_id::text FROM varroa.runs
-		WHERE cluster = $1 AND tenant = $2 AND job_path = $3 AND created_at < $4
-		  AND status IN ('COMPLETED', 'DUPLICATE')
-		ORDER BY created_at, run_id
+		SELECT r.run_id::text FROM varroa.runs r
+		WHERE r.cluster = $1 AND r.tenant = $2 AND r.job_path = $3 AND r.created_at < $4
+		  AND r.status IN ('COMPLETED', 'DUPLICATE')
+		  AND NOT `+taskRunHeldSQL("r.run_id", grace)+`
+		ORDER BY r.created_at, r.run_id
 		LIMIT $5
 	`, cluster, tenant, job, cutoff, limit)
 	if err != nil {
@@ -189,7 +195,15 @@ func selectExpiredRunIDs(ctx context.Context, db maintDB, cluster, tenant, job s
 // blob deletes run inside the transaction, so a failed blob delete rolls
 // back every row change. The created_at term on the runs delete lets the
 // planner prune the monthly partitions.
-func purgeRunBatch(ctx context.Context, db maintTxDB, store ObjectDeleter, runIDs []string, cutoff time.Time) (int, error) {
+//
+// The runs are locked in the order of run_id, as in cancelEndedTasksSQL. That
+// statement also locks many runs, so another order can give a deadlock. The sort
+// names the column of the table: a plain run_id is the text of the output.
+//
+// After the lock of the runs, the function tests the hold again and leaves out
+// each held run. No new link row can arrive then, because each insert locks the
+// run. The link rows go in the same transaction as their run.
+func purgeRunBatch(ctx context.Context, db maintTxDB, store ObjectDeleter, runIDs []string, cutoff time.Time, grace time.Duration) (int, error) {
 	if len(runIDs) == 0 {
 		return 0, nil
 	}
@@ -200,9 +214,10 @@ func purgeRunBatch(ctx context.Context, db maintTxDB, store ObjectDeleter, runID
 	defer func() { _ = tx.Rollback(context.Background()) }()
 
 	rows, err := tx.Query(ctx, `
-		SELECT run_id::text FROM varroa.runs
-		WHERE run_id = ANY($1::uuid[]) AND created_at < $2
-		  AND status IN ('COMPLETED', 'DUPLICATE')
+		SELECT r.run_id::text FROM varroa.runs r
+		WHERE r.run_id = ANY($1::uuid[]) AND r.created_at < $2
+		  AND r.status IN ('COMPLETED', 'DUPLICATE')
+		ORDER BY r.run_id
 		FOR UPDATE
 	`, runIDs, cutoff)
 	if err != nil {
@@ -222,6 +237,9 @@ func purgeRunBatch(ctx context.Context, db maintTxDB, store ObjectDeleter, runID
 		return 0, fmt.Errorf("lock expired runs: %w", err)
 	}
 	rows.Close()
+	if locked, err = withoutHeldRuns(ctx, tx, locked, grace); err != nil {
+		return 0, err
+	}
 	if len(locked) == 0 {
 		return 0, nil
 	}
@@ -239,6 +257,7 @@ func purgeRunBatch(ctx context.Context, db maintTxDB, store ObjectDeleter, runID
 		`DELETE FROM varroa.run_coverage WHERE run_id = ANY($1::uuid[])`,
 		`DELETE FROM varroa.run_warnings WHERE run_id = ANY($1::uuid[])`,
 		`DELETE FROM varroa.run_artifacts WHERE run_id = ANY($1::uuid[])`,
+		`DELETE FROM varroa.run_agent_tasks WHERE run_id = ANY($1::uuid[])`,
 	} {
 		if _, err := tx.Exec(ctx, stmt, locked); err != nil {
 			return 0, fmt.Errorf("delete run children: %w", err)
@@ -251,6 +270,32 @@ func purgeRunBatch(ctx context.Context, db maintTxDB, store ObjectDeleter, runID
 		return 0, fmt.Errorf("commit tenant run purge: %w", err)
 	}
 	return len(locked), nil
+}
+
+// withoutHeldRuns answers the runs of runIDs that no link row holds. The caller
+// holds the locks of the runs.
+//
+// The lock of the link rows is a statement of its own. The test then sees each
+// link of a session that committed before that lock, and no later one can change a
+// row.
+func withoutHeldRuns(ctx context.Context, tx pgx.Tx, runIDs []string, grace time.Duration) ([]string, error) {
+	if _, err := tx.Exec(ctx, `
+		SELECT 1 FROM varroa.run_agent_tasks WHERE run_id = ANY($1::uuid[])
+		ORDER BY run_id, step_id, attempt FOR UPDATE
+	`, runIDs); err != nil {
+		return nil, fmt.Errorf("lock the link rows of expired runs: %w", err)
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT r.run_id::text FROM unnest($1::uuid[]) AS r(run_id)
+		WHERE NOT `+taskRunHeldSQL("r.run_id", grace), runIDs)
+	if err != nil {
+		return nil, fmt.Errorf("test the hold of expired runs: %w", err)
+	}
+	free, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("test the hold of expired runs: %w", err)
+	}
+	return free, nil
 }
 
 // deleteRunBlobs deletes every artifact, log, log index and run-state

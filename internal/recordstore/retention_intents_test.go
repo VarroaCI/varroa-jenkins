@@ -22,7 +22,7 @@ func TestSweepIntentsLeavesLiveClaim(t *testing.T) {
 		t.Fatalf("EnsurePartitions: %v", err)
 	}
 
-	if _, _, err := sweepIntents(ctx, pool, time.Now().UTC()); err != nil {
+	if _, _, err := sweepIntents(ctx, pool, time.Now().UTC(), testGrace); err != nil {
 		t.Fatalf("sweepIntents: %v", err)
 	}
 
@@ -67,7 +67,7 @@ func TestSweepIntentsOutlivesRunUnderMonthlyRounding(t *testing.T) {
 		t.Fatalf("seed old run: %v", err)
 	}
 
-	if _, _, err := sweepIntents(ctx, pool, time.Now().UTC()); err != nil {
+	if _, _, err := sweepIntents(ctx, pool, time.Now().UTC(), testGrace); err != nil {
 		t.Fatalf("sweepIntents: %v", err)
 	}
 

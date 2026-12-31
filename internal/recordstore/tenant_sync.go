@@ -314,7 +314,7 @@ func handleTenantSyncAnnounce(ctx context.Context, conn *bus.Conn, activityPub *
 			req.RehydratedInstance, rehydratedInstance)
 	}
 
-	live, err := liveCellInstances(ctx, tx, req.Cluster, req.Tenant)
+	live, err := liveCellInstances(ctx, tx, req.Cluster, req.Tenant, grace)
 	if err != nil {
 		return TenantSyncResponse{}, err
 	}
@@ -582,7 +582,13 @@ func readTenantPlacementForUpdate(ctx context.Context, tx pgx.Tx, cluster, tenan
 // fleet lock. The run of a releasing lock is INTERRUPTED, so the first arm
 // does not hold it. A trimmed entry is the lock's only release evidence,
 // and the lock would then stay releasing for good.
-func liveCellInstances(ctx context.Context, tx pgx.Tx, cluster, tenant string) (map[string]bool, error) {
+//
+// The fourth arm keeps the owning instance of every run with a link row that is
+// not final, and of every run with a provisional mark and any link row. The entry
+// is the only proof that the owner of a silent run is gone. A final row of such a
+// run needs that proof until the retention deletes the run. grace is the confirmed-gone grace of
+// that test.
+func liveCellInstances(ctx context.Context, tx pgx.Tx, cluster, tenant string, grace time.Duration) (map[string]bool, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT DISTINCT COALESCE(NULLIF(ri.cell_instance, ''), r.payload->>'accepted_instance')
 		FROM varroa.runs r
@@ -601,7 +607,13 @@ func liveCellInstances(ctx context.Context, tx pgx.Tx, cluster, tenant string) (
 		FROM varroa.fleet_locks fl
 		WHERE fl.cluster = $1 AND fl.tenant = $2 AND fl.state IN ('held', 'releasing')
 		  AND fl.cell_instance <> ''
-	`, cluster, tenant, maxRefireAttempts)
+		UNION
+		SELECT DISTINCT ri.cell_instance
+		FROM varroa.run_agent_tasks t
+		JOIN varroa.run_intents ri ON ri.run_id = t.run_id
+		LEFT JOIN varroa.runs AS runs ON runs.run_id = t.run_id AND runs.created_at = t.run_created_at
+		WHERE t.cluster = $1 AND t.tenant = $2 AND ri.cell_instance <> ''
+		  AND (`+provisionalEndRunSQL+` IS TRUE OR NOT `+taskRowFinalSQL(grace)+`)`, cluster, tenant, maxRefireAttempts)
 	if err != nil {
 		return nil, fmt.Errorf("list live cell instances: %w", err)
 	}
@@ -776,9 +788,9 @@ func earlierConfirmation(a, b *time.Time) *time.Time {
 
 // trimDeadInstances keeps every entry named in keep without limit, and
 // trims every other entry to at most limit, newest first. keep holds the
-// cell instances a RUNNING run or a held or releasing fleet lock still
-// names, so neither the interrupted-run sweep nor the lock release loses
-// the evidence it depends on.
+// cell instances a RUNNING run, a held or releasing fleet lock, or a run
+// with agent task work still names, so the interrupted-run sweep, the lock
+// release, and the retention keep the evidence they depend on.
 //
 // The input can arrive in any order, so the function sorts it newest first
 // before it trims. A derived entry joins the end of the merged list, and a

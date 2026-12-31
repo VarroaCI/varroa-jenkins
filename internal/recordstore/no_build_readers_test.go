@@ -174,7 +174,7 @@ func TestOrphanDeleteRemovesAcceptedOnlyKeepsMarked(t *testing.T) {
 		t.Fatalf("age the marked intent: %v", err)
 	}
 
-	if _, orphans, err := sweepIntents(ctx, pool, time.Now().UTC()); err != nil {
+	if _, orphans, err := sweepIntents(ctx, pool, time.Now().UTC(), testGrace); err != nil {
 		t.Fatalf("sweepIntents: %v", err)
 	} else if orphans != 1 {
 		t.Fatalf("orphan intents deleted = %d, want 1", orphans)

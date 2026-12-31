@@ -2,9 +2,13 @@ package recordstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // partitionWindowMonths is the count of monthly partitions EnsurePartitions
@@ -131,8 +135,9 @@ func listPartitions(ctx context.Context, db maintDB, table string) ([]partitionI
 
 // dropExpiredPartitions drops every partition of varroa.<table> whose
 // whole range is at or before cutoff, that is, whose upper bound does
-// not exceed cutoff. It returns the names it dropped.
-func dropExpiredPartitions(ctx context.Context, db maintDB, table string, cutoff time.Time) ([]string, error) {
+// not exceed cutoff. It returns the names it dropped. A partition of runs goes
+// only through dropRunsPartition, which can keep it for this round.
+func dropExpiredPartitions(ctx context.Context, db maintTxDB, table string, cutoff time.Time, cfg MaintenanceConfig) ([]string, error) {
 	partitions, err := listPartitions(ctx, db, table)
 	if err != nil {
 		return nil, err
@@ -142,12 +147,117 @@ func dropExpiredPartitions(ctx context.Context, db maintDB, table string, cutoff
 		if p.upper.After(cutoff) {
 			continue
 		}
+		if table == "runs" {
+			gone, err := dropRunsPartition(ctx, db, p, cfg.grace(), cfg.logger())
+			if err != nil {
+				return dropped, fmt.Errorf("drop partition %s: %w", p.name, err)
+			}
+			if gone {
+				dropped = append(dropped, p.name)
+			}
+			continue
+		}
 		if _, err := db.Exec(ctx, fmt.Sprintf("DROP TABLE IF EXISTS varroa.%s", p.name)); err != nil {
 			return dropped, fmt.Errorf("drop partition %s: %w", p.name, err)
 		}
 		dropped = append(dropped, p.name)
 	}
 	return dropped, nil
+}
+
+// runsPartitionLockTimeout bounds each wait for a lock of dropRunsPartition. Each
+// later read and write of runs waits behind such a request.
+const runsPartitionLockTimeout = 5 * time.Second
+
+// SQLSTATE codes of a lock that the database did not give.
+const (
+	lockNotAvailableCode = "55P03"
+	deadlockDetectedCode = "40P01"
+)
+
+// taskRowsOfPartitionSQL matches the link rows t of the runs created in [$1, $2).
+// The index run_agent_tasks_run_created_idx serves it.
+const taskRowsOfPartitionSQL = `t.run_created_at >= $1 AND t.run_created_at < $2`
+
+// runsPartitionHeldSQL answers true when a run of the partition with the bounds
+// $1 and $2 has a link row that is not final.
+func runsPartitionHeldSQL(grace time.Duration) string {
+	return `SELECT EXISTS (SELECT 1 FROM varroa.run_agent_tasks t
+		WHERE ` + taskRowsOfPartitionSQL + ` AND NOT ` + taskRowFinalSQL(grace) + `)`
+}
+
+// dropRunsPartition drops one partition of runs with the link rows of its runs.
+// It answers false when it keeps the partition for this round: a run is held, or
+// the database did not give a lock.
+//
+// The first test takes no lock, so a held partition never stops the readers of
+// runs.
+func dropRunsPartition(ctx context.Context, db maintTxDB, p partitionInfo, grace time.Duration, logger *slog.Logger) (bool, error) {
+	var held bool
+	if err := db.QueryRow(ctx, runsPartitionHeldSQL(grace), p.lower, p.upper).Scan(&held); err != nil {
+		return false, fmt.Errorf("test the hold: %w", err)
+	}
+	if !held {
+		var err error
+		held, err = dropUnheldRunsPartition(ctx, db, p, grace)
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && (pgErr.Code == lockNotAvailableCode || pgErr.Code == deadlockDetectedCode) {
+			logger.Info("maintenance round keeps a runs partition: no lock in time", "partition", p.name, "code", pgErr.Code)
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	if held {
+		logger.Info("maintenance round keeps a runs partition: a build has agent task work", "partition", p.name)
+	}
+	return !held, nil
+}
+
+// dropUnheldRunsPartition deletes the final link rows of the partition and drops
+// it, in one transaction. A row that stays is not final. It then answers held and
+// changes nothing.
+//
+// The parent lock comes first. A reader takes the lock of the parent and then the
+// lock of the partition, so the other order gives a deadlock. Under the parent
+// lock no writer can insert a link row, because each insert locks its run. A link
+// or a follow can still change a row. The delete tests the condition again on
+// such a change, and the last read then finds the row.
+func dropUnheldRunsPartition(ctx context.Context, db maintTxDB, p partitionInfo, grace time.Duration) (held bool, err error) {
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	for _, stmt := range []string{
+		fmt.Sprintf("SET LOCAL lock_timeout = %d", runsPartitionLockTimeout.Milliseconds()),
+		"LOCK TABLE ONLY varroa.runs IN ACCESS EXCLUSIVE MODE",
+		fmt.Sprintf("LOCK TABLE varroa.%s IN ACCESS EXCLUSIVE MODE", p.name),
+	} {
+		if _, err := tx.Exec(ctx, stmt); err != nil {
+			return false, fmt.Errorf("lock: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM varroa.run_agent_tasks t WHERE `+taskRowsOfPartitionSQL+` AND `+taskRowFinalSQL(grace),
+		p.lower, p.upper); err != nil {
+		return false, fmt.Errorf("delete the final link rows: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM varroa.run_agent_tasks t WHERE `+taskRowsOfPartitionSQL+`)`,
+		p.lower, p.upper).Scan(&held); err != nil {
+		return false, fmt.Errorf("read the link rows that stay: %w", err)
+	}
+	if held {
+		return true, nil
+	}
+	if _, err := tx.Exec(ctx, fmt.Sprintf("DROP TABLE varroa.%s", p.name)); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("commit: %w", err)
+	}
+	return false, nil
 }
 
 // oldestRunsPartitionLowerBound returns the lower bound of the oldest

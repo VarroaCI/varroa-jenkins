@@ -21,9 +21,6 @@ const (
 	TaskLinkInterval = 30 * time.Second
 	// taskScanLimit is the most rows that one statement of the scan reads.
 	taskScanLimit = 500
-	// taskFailedScanAge is the time after the deadline at which one more scan
-	// proves that a failed row has no session.
-	taskFailedScanAge = time.Hour
 )
 
 // TaskLinkConfig holds what the task link round needs. It has no bus connection,
@@ -82,9 +79,10 @@ func RunTaskLinkScheduler(ctx context.Context, pool *pgxpool.Pool, cfg TaskLinkC
 	}
 }
 
-// taskLinkPass is one pass of the round on one connection.
+// taskLinkPass is one pass over the link rows. The maintenance round uses some of
+// its steps, on the connection of that round.
 type taskLinkPass struct {
-	conn    *pgxpool.Conn
+	conn    taskNoticeDB
 	cfg     TaskLinkConfig
 	changed []taskRowOwner
 	// gone holds the live sessions whose run does not exist.
@@ -117,12 +115,13 @@ func RunTaskLinkRound(ctx context.Context, pool *pgxpool.Pool, cfg TaskLinkConfi
 // runLocked runs the steps under the lock. ran is false when another replica
 // holds it.
 func (p *taskLinkPass) runLocked(ctx context.Context, pool *pgxpool.Pool) (ran bool, err error) {
-	p.conn, err = pool.Acquire(ctx)
+	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return false, fmt.Errorf("acquire the connection of the task link round: %w", err)
 	}
-	defer p.conn.Release()
-	if err := p.conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", taskLinkLockKey).Scan(&ran); err != nil {
+	defer conn.Release()
+	p.conn = conn
+	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", taskLinkLockKey).Scan(&ran); err != nil {
 		return false, fmt.Errorf("try the lock of the task link round: %w", err)
 	}
 	if !ran {
@@ -131,9 +130,9 @@ func (p *taskLinkPass) runLocked(ctx context.Context, pool *pgxpool.Pool) (ran b
 	defer func() {
 		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskStoreTimeout)
 		defer cancel()
-		if _, unlockErr := p.conn.Exec(unlockCtx, "SELECT pg_advisory_unlock($1)", taskLinkLockKey); unlockErr != nil {
+		if _, unlockErr := conn.Exec(unlockCtx, "SELECT pg_advisory_unlock($1)", taskLinkLockKey); unlockErr != nil {
 			// The lock belongs to the connection, so its end frees the lock.
-			_ = p.conn.Conn().Close(unlockCtx)
+			_ = conn.Conn().Close(unlockCtx)
 		}
 	}()
 
@@ -171,13 +170,11 @@ func (p *taskLinkPass) scanKeys(ctx context.Context) error {
 	for {
 		rows, err := p.conn.Query(ctx, `
 			WITH due AS (
-				SELECT run_id, step_id, attempt FROM varroa.run_agent_tasks
-				 WHERE session_id IS NULL AND (run_id, step_id, attempt) > ($1::uuid, $2::text, $3::int)
-				   AND (admission = '`+taskAdmissionPending+`'
-				        OR (admission <> '`+taskAdmissionAccepted+`'
-				            AND (key_scanned_at IS NULL
-				                 OR key_scanned_at <= COALESCE(ask_deadline, created_at) + $5::bigint * interval '1 millisecond')))
-				 ORDER BY run_id, step_id, attempt
+				SELECT t.run_id, t.step_id, t.attempt FROM varroa.run_agent_tasks t
+				 WHERE t.session_id IS NULL AND (t.run_id, t.step_id, t.attempt) > ($1::uuid, $2::text, $3::int)
+				   AND (t.admission = '`+taskAdmissionPending+`'
+				        OR (t.admission <> '`+taskAdmissionAccepted+`' AND `+taskScanProvedSQL+` IS NOT TRUE))
+				 ORDER BY t.run_id, t.step_id, t.attempt
 				 LIMIT $4
 				   FOR UPDATE SKIP LOCKED),
 			scanned AS (
@@ -188,7 +185,7 @@ func (p *taskLinkPass) scanKeys(ctx context.Context) error {
 				RETURNING t.run_id, t.step_id, t.attempt, t.cluster, t.tenant, t.job_path,
 				          `+taskSessionOfKeySQL+` AS session_id)
 			SELECT * FROM scanned ORDER BY run_id, step_id, attempt
-		`, last.runID, last.stepID, last.attempt, p.cfg.limit(), taskFailedScanAge.Milliseconds())
+		`, last.runID, last.stepID, last.attempt, p.cfg.limit())
 		if err != nil {
 			return fmt.Errorf("scan for the sessions of the link rows: %w", err)
 		}

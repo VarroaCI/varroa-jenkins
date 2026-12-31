@@ -67,8 +67,6 @@ kubectl apply --server-side -f \
   https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.30/releases/cnpg-1.30.0.yaml
 ```
 
-Pin the operator version and upgrade it on your schedule.
-
 ## Postgres roles
 
 | Role | Created by | Used by |
@@ -100,6 +98,9 @@ a build's row and stages stay queryable. `logs` and `artifacts` control blobs.
 
 Store-wide retention rounds up to a month, because the recorder drops whole monthly partitions.
 A `runs` value of `365d` keeps a build 365 to 396 days. The build-number watermark is permanent.
+
+A build keeps its record past each window while an agent task run that it started still lives. The
+result of that run stays with the build record.
 
 ## Tenant and job windows
 
@@ -423,9 +424,9 @@ A connect to the record store is bounded. Each BFF read is bounded too.
 - Pipelines reads answer 503 with the code `record_store_unreachable`. The page shows "Pipeline data is unreachable" with a Retry button. A 503 without that code means the store is off or its schema is too old. A read answers after one connect timeout. The page does not retry the read on its own.
 - The Cells page and the Cell tab mark each record count as not available and show Retry. A store that is off shows no Retry; enable `recordStore` instead.
 - The tenant home Locks card shows the same Retry state.
-- The recorder fails at startup and restarts until the database returns. A restart is the correct response.
+- The recorder fails at startup and restarts until the database returns.
 
-Build history returns when the database answers again. No operator action is needed for the BFF.
+Build history returns when the database answers again.
 
 ## Remove the database
 
@@ -439,4 +440,4 @@ kubectl delete secret varroa-recordstore-recorder varroa-recordstore-client varr
 ```
 
 Deleting only the `Cluster` and re-enabling the store regenerates the Secrets with new passwords,
-which locks the recorder out of any surviving volume. Delete both together, or not at all.
+which locks the recorder out of any surviving volume.

@@ -42,7 +42,7 @@ func TestDropExpiredPartitionsSeedsFourMonths(t *testing.T) {
 	}
 
 	cutoff := time.Date(2020, 4, 1, 0, 0, 0, 0, time.UTC)
-	dropped, err := dropExpiredPartitions(ctx, pool, "runs", cutoff)
+	dropped, err := dropExpiredPartitions(ctx, pool, "runs", cutoff, MaintenanceConfig{})
 	if err != nil {
 		t.Fatalf("dropExpiredPartitions: %v", err)
 	}

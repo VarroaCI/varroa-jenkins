@@ -136,12 +136,14 @@ func taskAnswer(ctx context.Context, tx pgx.Tx, deps AgentTaskDeps, row *taskLin
 	return answer, err
 }
 
-// taskResultEventSQL answers the result of the session $1. The result event of
-// the git bundle has no key result.
-const taskResultEventSQL = `
-	SELECT payload->'result' FROM varroa.agent_session_events
-	 WHERE session_id = $1 AND type = 'result' AND payload ? 'result'
-	 ORDER BY seq LIMIT 1`
+// taskResultEventSQL answers the result of the session with the id session, a
+// column or a parameter. The result event of the git bundle has no key result.
+func taskResultEventSQL(session string) string {
+	return `
+	SELECT e.payload->'result' FROM varroa.agent_session_events e
+	 WHERE e.session_id = ` + session + ` AND e.type = 'result' AND e.payload ? 'result'
+	 ORDER BY e.seq LIMIT 1`
+}
 
 // taskErrorCodeSQL answers the code of the last error event of the session $1.
 const taskErrorCodeSQL = `
@@ -162,7 +164,7 @@ func readTaskEnd(ctx context.Context, tx pgx.Tx, row *taskLinkRow, answer *TaskA
 	}
 	query := taskResultCopySQL
 	if row.session != nil {
-		query = taskResultEventSQL
+		query = taskResultEventSQL("$1")
 		code, err := optionalTaskValue(ctx, tx, taskErrorCodeSQL, *row.sessionID)
 		if err != nil {
 			return nil, fmt.Errorf("read the error code of a task run: %w", err)
