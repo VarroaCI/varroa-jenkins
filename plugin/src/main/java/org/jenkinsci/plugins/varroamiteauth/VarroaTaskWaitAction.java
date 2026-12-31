@@ -17,7 +17,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 public final class VarroaTaskWaitAction extends InvisibleAction {
 
-    /** One entry: the key of the task run, and the step id of the execution that waits for it. */
+    /**
+     * One entry: the key of the task run, and the id of the execution that waits for it. The execution id of
+     * a start is its step id. A join has an id of its own, because one handle can have more than one join.
+     */
     static final class Entry {
         final String stepId;
         final int attempt;
@@ -27,6 +30,11 @@ public final class VarroaTaskWaitAction extends InvisibleAction {
             this.stepId = stepId;
             this.attempt = attempt;
             this.executionId = executionId;
+        }
+
+        /** The {@code join_id} of the cancel of this entry, or null for the entry of a start. */
+        String joinId() {
+            return executionId.equals(stepId) ? null : executionId;
         }
 
         private boolean sameAs(Entry other) {

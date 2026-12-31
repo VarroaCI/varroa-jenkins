@@ -109,8 +109,7 @@ func reserveTaskRow(ctx context.Context, tx pgx.Tx, req CrossTenantRequest, fact
 	if err != nil || refusal != nil {
 		return refusal, err
 	}
-	if facts.run.mesh == nil ||
-		!meshHoldsCheckpoint(*facts.run.mesh, in.cellInstanceValue(), req.StateEpoch, req.StateGeneration) {
+	if !runHoldsCheckpoint(facts, req) {
 		return taskRefusal(ReasonNotReady, "the stored state of run %s does not hold this step yet", in.runID), nil
 	}
 	below, err := belowTaskRowLimit(ctx, tx, in)
@@ -135,10 +134,10 @@ func reserveTaskRow(ctx context.Context, tx pgx.Tx, req CrossTenantRequest, fact
 			request, evidence, task_tenant, task_name, task_tenant_uid,
 			admission, ask_deadline, start_mode, waited, created_at, updated_at)
 		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $6, $11, $12,
-		       '`+taskAdmissionPending+`', at + $13::bigint * interval '1 millisecond', '`+taskStartModeWaited+`', true, at, at
+		       '`+taskAdmissionPending+`', at + $13::bigint * interval '1 millisecond', $14, $14 = '`+taskStartModeWaited+`', at, at
 		  FROM (SELECT clock_timestamp() AS at) AS clock
 	`, in.runID, in.createdAt, req.StepID, req.Attempt, in.cluster, in.tenant, in.jobPath, req.StageID,
-		string(request), string(evidence), req.Task, in.incarnation, taskAskWindow.Milliseconds()); err != nil {
+		string(request), string(evidence), req.Task, in.incarnation, taskAskWindow.Milliseconds(), taskStartMode(req)); err != nil {
 		return nil, fmt.Errorf("reserve the row of a task run: %w", err)
 	}
 	return nil, nil
@@ -154,13 +153,21 @@ func belowTaskRowLimit(ctx context.Context, tx pgx.Tx, intent *intentRow) (bool,
 	return rows < taskRowLimit, nil
 }
 
-// newTaskRequest gives the request of req. An absent wait is true.
+// taskStartMode gives the start mode of a new row. An absent wait is true.
+func taskStartMode(req CrossTenantRequest) string {
+	if req.Wait != nil && !*req.Wait {
+		return taskStartModeStarted
+	}
+	return taskStartModeWaited
+}
+
+// newTaskRequest gives the request of req.
 func newTaskRequest(req CrossTenantRequest) (taskRequest, *CrossTenantResponse) {
 	inputs, refusal := taskInputs(req.Inputs)
 	if refusal != nil {
 		return taskRequest{}, refusal
 	}
-	return taskRequest{Task: req.Task, Inputs: inputs, Wait: req.Wait == nil || *req.Wait}, nil
+	return taskRequest{Task: req.Task, Inputs: inputs, Wait: taskStartMode(req) == taskStartModeWaited}, nil
 }
 
 func (r taskRequest) equal(o taskRequest) bool {

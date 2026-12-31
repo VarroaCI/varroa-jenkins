@@ -79,7 +79,7 @@ public class VarroaTaskOpsTest {
         assertEquals("task_status", status.getString("kind"));
         assertEquals(start.getString("step_id"), status.getString("step_id"));
 
-        VarroaTaskOps.cancel(new VarroaTaskOps.TaskKey("alpha", TaskStepHarness.RUN_ID, start.getString("step_id"), 1));
+        VarroaTaskOps.cancel(new VarroaTaskOps.TaskKey("alpha", TaskStepHarness.RUN_ID, start.getString("step_id"), 1), null);
         assertEquals(KEY, harness.cancels().get(0).keySet());
         assertEquals("task_cancel", harness.cancels().get(0).getString("kind"));
     }

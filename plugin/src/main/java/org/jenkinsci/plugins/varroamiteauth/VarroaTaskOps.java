@@ -21,6 +21,7 @@ final class VarroaTaskOps {
 
     static final String STATE_COMPLETED = "completed";
     static final String STATE_CANCELLED = "cancelled";
+    static final String STATE_SKIPPED = "skipped";
 
     /** The reason that says that the ledger ended the run of the build. */
     static final String REASON_RUN_ENDED = "RUN_ENDED";
@@ -36,7 +37,7 @@ final class VarroaTaskOps {
 
     /** The states of a task run that has ended. */
     private static final Set<String> ENDED =
-            Set.of(STATE_COMPLETED, "failed", STATE_CANCELLED, "skipped", "expired");
+            Set.of(STATE_COMPLETED, "failed", STATE_CANCELLED, STATE_SKIPPED, "expired");
 
     /** The permanent reasons that end a cancel: the step has no wait and no right that a repeat can use. */
     private static final Set<String> ENDS_CANCEL =
@@ -55,6 +56,29 @@ final class VarroaTaskOps {
             Map.entry("INVALID_REQUEST", "Correct the arguments of the step."),
             Map.entry("EXPIRED", "The start got no answer in time. Start the step again."),
             Map.entry("start_lost", "The start got no answer in time. Start the step again."));
+
+    /** The next act of the author for the refusal of a join. Each other reason has the text of a start. */
+    private static final Map<String, String> JOIN_REMEDIES = Map.of(
+            "CAPPED", "One task run takes at most 16 joins. Join a handle one time and keep the handle that"
+                    + " `join()` returns.",
+            "INVALID_REQUEST", earlierRecorder("join()"));
+
+    /** The next act of the author for the refusal of a start with {@code wait: false}. */
+    private static final Map<String, String> NO_WAIT_REMEDIES = Map.of(
+            "INVALID_REQUEST", "Correct the arguments of the step. " + earlierRecorder("wait: false"));
+
+    /** What an execution asks the recorder for. */
+    enum Purpose {
+        START(Map.of()),
+        START_NO_WAIT(NO_WAIT_REMEDIES),
+        JOIN(JOIN_REMEDIES);
+
+        private final Map<String, String> remedies;
+
+        Purpose(Map<String, String> remedies) {
+            this.remedies = remedies;
+        }
+    }
 
     private VarroaTaskOps() {
     }
@@ -167,9 +191,19 @@ final class VarroaTaskOps {
                 key.jobPath, key.runId, key.stepId, key.attempt));
     }
 
-    static TaskReply cancel(TaskKey key) {
+    /** Asks for the state as the join {@code joinId}. The first such request makes the build a waiter. */
+    static TaskReply join(TaskKey key, String joinId, RunStatePusher.Checkpoint checkpoint) {
+        return TaskReply.of(VarroaCrossTenantOps.client().taskJoin(key.jobPath, key.runId, key.stepId, key.attempt,
+                joinId, checkpoint.epoch, checkpoint.generation));
+    }
+
+    /**
+     * Cancels the wait of one execution. {@code joinId} is null for the start. The cancel of a join must have
+     * its id: with no id it is the stop of the start, and the task run then continues with no waiter.
+     */
+    static TaskReply cancel(TaskKey key, String joinId) {
         return TaskReply.of(VarroaCrossTenantOps.client().taskCancel(
-                key.jobPath, key.runId, key.stepId, key.attempt));
+                key.jobPath, key.runId, key.stepId, key.attempt, joinId));
     }
 
     /**
@@ -193,11 +227,15 @@ final class VarroaTaskOps {
 
     /** The text of a refusal: the reason, the text of the recorder, and the next act of the author. */
     static String refusalText(Run<?, ?> run, TaskReply reply) {
+        return refusalText(run, reply, Purpose.START);
+    }
+
+    static String refusalText(Run<?, ?> run, TaskReply reply, Purpose purpose) {
         if (reply.kind == Kind.FEATURE_OFF) {
             return FEATURE_OFF_TEXT;
         }
         String next = REASON_CLASS_UNKNOWN.equals(reply.reason) ? unknownClassText(run)
-                : REMEDIES.getOrDefault(reply.reason, "");
+                : purpose.remedies.getOrDefault(reply.reason, REMEDIES.getOrDefault(reply.reason, ""));
         return next.isEmpty() ? reply.describe() : sentence(reply.describe()) + " " + next;
     }
 
@@ -226,6 +264,11 @@ final class VarroaTaskOps {
         return VarroaProvenanceAction.text(action.getCode());
     }
 
+    private static String earlierRecorder(String feature) {
+        return "A recorder of an earlier version refuses `" + feature
+                + "`. An administrator then upgrades the recorder to the version of this cell.";
+    }
+
     private static String sentence(String text) {
         return text.endsWith(".") ? text : text + ".";
     }
@@ -248,7 +291,7 @@ final class VarroaTaskOps {
         if (!causes.isEmpty()) {
             text.append(" (").append(String.join(", ", causes)).append(')');
         }
-        text.append(". ").append("skipped".equals(state)
+        text.append(". ").append(STATE_SKIPPED.equals(state)
                 ? "Change the limit of the task, or start the step later."
                 : "expired".equals(state) ? "Approve the task run in time, or start the step again."
                 : "Read its transcript.");

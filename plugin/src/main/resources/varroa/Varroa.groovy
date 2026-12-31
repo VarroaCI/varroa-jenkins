@@ -52,8 +52,9 @@ class Varroa implements Serializable {
 
     /**
      * Starts an agent task of this tenant, waits for its end, and returns its
-     * handle. The bridge checks the names of the arguments first, because
-     * Jenkins can discard an unknown one.
+     * handle. With {@code wait: false}, it returns the handle of the running
+     * task run, and {@code join()} of that handle waits. The bridge checks the
+     * names of the arguments first, because Jenkins can discard an unknown one.
      */
     def agentTask(Map args = [:]) {
         org.jenkinsci.plugins.varroamiteauth.VarroaCrossTenantBridge.checkTaskArguments(args)

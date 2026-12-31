@@ -174,6 +174,41 @@ func (fx *taskFixture) reserve(t *testing.T, run taskTestRun) string {
 	return step
 }
 
+// startRequest is the start of step with wait: false.
+func startRequest(run taskTestRun, step string) CrossTenantRequest {
+	req := taskRequestOf(CrossTenantKindTaskStart, run, step)
+	*req.Wait = false
+	return req
+}
+
+// joinRequest is a poll of the join joinID, with the checkpoint of the fixture.
+func joinRequest(run taskTestRun, step, joinID string) CrossTenantRequest {
+	req := taskRequestOf(CrossTenantKindTaskStatus, run, step)
+	req.Join, req.JoinID = true, joinID
+	req.StateEpoch, req.StateGeneration = meshPusherEpoch, taskTestGeneration
+	return req
+}
+
+// stopRequest is the stop of the join joinID.
+func stopRequest(run taskTestRun, step, joinID string) CrossTenantRequest {
+	req := taskRequestOf(CrossTenantKindTaskCancel, run, step)
+	req.JoinID = joinID
+	return req
+}
+
+// started gives one run with a task run that no step waits for.
+func (fx *taskFixture) started(t *testing.T) (taskTestRun, string, uuid.UUID) {
+	t.Helper()
+	run, step := fx.newRun(t), uuid.NewString()
+	fx.wantAdmission(t, startRequest(run, step), taskAdmissionPending)
+	fx.exec(t, `UPDATE varroa.run_agent_tasks SET task_tenant_uid = 'uid-1' WHERE run_id = $1`, run.id)
+	session := fx.buildSession(t, run, step, "running", nil)
+	if !fx.linkSession(t, run, step, session) {
+		t.Fatal("the session was not linked")
+	}
+	return run, step, session
+}
+
 // rows answers each link row of run as JSON text, so a test can prove that no
 // column changed.
 func (fx *taskFixture) rows(t *testing.T, run taskTestRun) []string {
@@ -299,6 +334,7 @@ type linkRow struct {
 	AdmissionReason   string     `json:"admission_reason"`
 	StartMode         string     `json:"start_mode"`
 	Waited            bool       `json:"waited"`
+	Joins             []taskJoin `json:"joins"`
 	SessionID         string     `json:"session_id"`
 	TaskNamespace     string     `json:"task_namespace"`
 	TaskUID           string     `json:"task_uid"`

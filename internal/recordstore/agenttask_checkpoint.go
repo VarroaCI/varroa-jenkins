@@ -2,10 +2,17 @@ package recordstore
 
 import "strings"
 
+// runHoldsCheckpoint tests the checkpoint of req, which a new start and a new join
+// need. The caller holds the locks of the intent and of the run.
+func runHoldsCheckpoint(facts callerFacts, req CrossTenantRequest) bool {
+	return facts.run.mesh != nil &&
+		meshHoldsCheckpoint(*facts.run.mesh, facts.intent.cellInstanceValue(), req.StateEpoch, req.StateGeneration)
+}
+
 // meshHoldsCheckpoint reports whether the stored state of a run holds the step
-// that asks for a start. The flow program holds its execution, and the build
-// record holds its wait entry. Each of the two files must be a push of owner,
-// of the process epoch, and of generation or a later one.
+// that asks for a start or a join. The flow program holds its execution, and the
+// build record holds its wait entry. Each of the two files must be a push of
+// owner, of the process epoch, and of generation or a later one.
 //
 // The epoch is not enough. The files of an earlier owner can have the epoch of
 // the request, and they do not always hold the step. An entry with no instance

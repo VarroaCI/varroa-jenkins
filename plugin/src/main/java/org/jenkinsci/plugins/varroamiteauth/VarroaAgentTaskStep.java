@@ -19,7 +19,9 @@ import org.kohsuke.stapler.DataBoundSetter;
 
 /**
  * {@code varroaAgentTask}: starts one agent task of the tenant of the build, waits for its end, and
- * answers the fields of {@code varroa.VarroaTaskHandle}. {@link VarroaAgentTaskExecution} does the work.
+ * answers the fields of {@code varroa.VarroaTaskHandle}. With {@code wait: false}, it answers after the
+ * start. With {@code join}, it starts nothing and waits for the task run of a handle.
+ * {@link VarroaAgentTaskExecution} does the work.
  *
  * <p>The step binds each argument, because a declarative {@code steps} block refuses a direct call
  * with an argument that the step does not bind.
@@ -80,14 +82,12 @@ public class VarroaAgentTaskStep extends Step {
     @Override
     public StepExecution start(StepContext context) throws AbortException {
         if (join != null) {
-            throw VarroaTaskArguments.refused("the argument `join` is not allowed");
+            Map.Entry<String, Integer> handle = VarroaTaskArguments.join(join);
+            return VarroaAgentTaskExecution.join(context, handle.getKey(), handle.getValue());
         }
         VarroaTaskArguments.checkTask(task);
         Map<String, String> texts = VarroaTaskArguments.inputs(inputs);
-        if (!wait) {
-            throw VarroaTaskArguments.refused("the argument `wait: false` is not available yet");
-        }
-        return new VarroaAgentTaskExecution(context, task, texts, propagate);
+        return VarroaAgentTaskExecution.start(context, task, texts, wait, propagate);
     }
 
     @Extension
@@ -109,7 +109,7 @@ public class VarroaAgentTaskStep extends Step {
 
         @Override
         public Step newInstance(Map<String, Object> arguments) throws Exception {
-            VarroaTaskArguments.checkNames(arguments);
+            VarroaTaskArguments.checkStepNames(arguments);
             return super.newInstance(arguments);
         }
     }

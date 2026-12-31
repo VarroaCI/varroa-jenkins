@@ -63,7 +63,7 @@ public class VarroaAgentTaskArgumentsTest {
     public void argumentsOfBothDoorsRefuseEachForbiddenName() throws Exception {
         StringBuilder script = new StringBuilder();
         List<String> names = List.of("repository", "ref", "commit", "credentialsId", "token", "tenant",
-                "caller_job_path", "caller_run_id", "caller_instance", "cluster", "step_id", "attempt", "join");
+                "caller_job_path", "caller_run_id", "caller_instance", "cluster", "step_id", "attempt");
         for (String door : DOORS) {
             for (String name : names) {
                 for (String value : List.of("'x'", "null", "\"${1}\"")) {
@@ -84,6 +84,37 @@ public class VarroaAgentTaskArgumentsTest {
         assertEquals(0, harness.starts().size());
     }
 
+    /** The argument {@code join} is for the handle alone, and it takes no other argument with it. */
+    @Test
+    public void joinIsAnArgumentOfTheRegisteredStepAlone() throws Exception {
+        String join = "join: [stepId: '" + TaskStepHarness.STARTED_STEP + "', attempt: 1]";
+        refused("varroa.agentTask(" + join + ")", "the argument `join` is not allowed.");
+        refused("varroa.agentTask(task: 'review', join: null)", "the argument `join` is not allowed.");
+        for (String other : List.of("task: 'review'", "inputs: [a: 'b']", "wait: true", "wait: false", "propagate: false",
+                "task: null")) {
+            refused("varroaAgentTask(" + join + ", " + other + ")", "the argument `join` takes no other argument");
+        }
+        for (String value : List.of("'x'", "[:]", "[stepId: 'x', attempt: 1]", "[stepId: '1-1-1-1-1', attempt: 1]",
+                "[stepId: '" + TaskStepHarness.STARTED_STEP + "', attempt: 0]",
+                "[stepId: '" + TaskStepHarness.STARTED_STEP + "', attempt: '1']",
+                "[stepId: '" + TaskStepHarness.STARTED_STEP + "', attempt: 1, runId: 'x']")) {
+            refused("varroaAgentTask(join: " + value + ")", "the argument `join` does not name a started task run");
+        }
+        assertEquals(0, harness.joins().size());
+    }
+
+    /** The two doors take {@code wait: false}, and the request holds the value. */
+    @Test
+    public void bothDoorsTakeNoWait() throws Exception {
+        harness.onStart = body -> TaskStepHarness.running();
+        for (String door : DOORS) {
+            WorkflowRun run = run(Result.SUCCESS, door + "(task: 'review', wait: false)");
+            assertEquals(0, VarroaTaskWaitAction.entries(run).size());
+        }
+        assertEquals(List.of(false, false), harness.starts().stream().map(s -> s.getBoolean("wait")).toList());
+        assertEquals("the step does not wait for the end", 0, harness.statuses().size());
+    }
+
     @Test
     public void argumentsOfBothDoorsHaveDefaults() throws Exception {
         harness.onStart = body -> TaskStepHarness.running();
@@ -99,7 +130,6 @@ public class VarroaAgentTaskArgumentsTest {
         for (String door : DOORS) {
             refused(door + "()", "the argument `task` is required");
             refused(door + "(task: 'security/scan')", "the argument `task` holds a `/`");
-            refused(door + "(task: 'review', wait: false)", "the argument `wait: false` is not available yet");
             refused(door + "(task: 'review', inputs: 'x')", "`inputs` is not a map");
             refused(door + "(task: 'review', inputs: [a: null])", "the input `a` is null");
             refused(door + "(task: 'review', inputs: [a: [1]])", "the input `a` is of the type ArrayList");

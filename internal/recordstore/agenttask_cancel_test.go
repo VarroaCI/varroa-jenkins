@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/pipeapi"
 )
 
 func TestCancelBeforeStart(t *testing.T) {
@@ -61,7 +63,7 @@ func TestCancelBeforeStart(t *testing.T) {
 		step := fx.reserve(t, run)
 		sent := fx.sent.count()
 		fx.wantAdmission(t, taskRequestOf(CrossTenantKindTaskCancel, run, step), taskAdmissionPending)
-		wantCancel(t, fx, run, step, taskCancelStepStopped)
+		wantCancel(t, fx, run, step)
 		if got := fx.sent.count() - sent; got != 1 {
 			t.Fatalf("notifications = %d, want 1", got)
 		}
@@ -86,18 +88,18 @@ func TestCancelBeforeStart(t *testing.T) {
 	})
 }
 
-// wantCancel fails unless the row of step holds a cancel request with reason.
-func wantCancel(t *testing.T, fx *taskFixture, run taskTestRun, step, reason string) {
+// wantCancel fails unless the row of step holds the cancel request of a stopped step.
+func wantCancel(t *testing.T, fx *taskFixture, run taskTestRun, step string) {
 	t.Helper()
 	var ok bool
 	if err := fx.db.QueryRow(`
 		SELECT cancel_requested_at IS NOT NULL AND cancel_reason = $3
 		       AND next_check_at = cancel_requested_at AND updated_at = cancel_requested_at
-		  FROM varroa.run_agent_tasks WHERE run_id = $1 AND step_id = $2`, run.id, step, reason).Scan(&ok); err != nil {
+		  FROM varroa.run_agent_tasks WHERE run_id = $1 AND step_id = $2`, run.id, step, taskCancelStepStopped).Scan(&ok); err != nil {
 		t.Fatalf("read the cancel request: %v", err)
 	}
 	if !ok {
-		t.Fatalf("the row holds no cancel request with the reason %s that is due now", reason)
+		t.Fatal("the row holds no cancel request of a stopped step that is due now")
 	}
 }
 
@@ -142,7 +144,7 @@ func TestCancelOfWaitedStart(t *testing.T) {
 		step := fx.reserve(t, run)
 		fx.wantAdmission(t, taskRequestOf(CrossTenantKindTaskCancel, run, step), taskAdmissionPending)
 		fx.link(t, run, step, taskSession{state: "running"})
-		wantCancel(t, fx, run, step, taskCancelStepStopped)
+		wantCancel(t, fx, run, step)
 	})
 	t.Run("A cancel after the end changes nothing", func(t *testing.T) {
 		run := fx.newRun(t)
@@ -178,7 +180,7 @@ func TestCancelOfWaitedStart(t *testing.T) {
 		if got := fx.wantAdmission(t, cancel, taskAdmissionAccepted); got.State != "waiting_approval" {
 			t.Fatalf("state = %q, want waiting_approval", got.State)
 		}
-		wantCancel(t, fx, run, step, taskCancelStepStopped)
+		wantCancel(t, fx, run, step)
 		before := fx.rows(t, run)
 		fx.wantAdmission(t, cancel, taskAdmissionAccepted)
 		fx.wantAdmission(t, cancel, taskAdmissionAccepted)
@@ -208,12 +210,97 @@ func TestCancelOfWaitedStart(t *testing.T) {
 			t.Fatalf("another column changed:\n%v\n%v", old, now)
 		}
 	})
-	t.Run("A start that the step does not wait for", func(t *testing.T) {
-		run := fx.newRun(t)
-		step := fx.reserve(t, run)
-		fx.exec(t, `UPDATE varroa.run_agent_tasks SET start_mode = 'started' WHERE run_id = $1`, run.id)
-		before := fx.rows(t, run)
-		fx.wantRefusal(t, taskRequestOf(CrossTenantKindTaskCancel, run, step), ReasonNotWaited)
+}
+
+// TestStartedMode covers a start with wait: false.
+func TestStartedMode(t *testing.T) {
+	t.Parallel()
+
+	fx := newTaskFixture(t)
+	// keeps fails unless req gets NOT_WAITED and changes nothing.
+	keeps := func(t *testing.T, run taskTestRun, req CrossTenantRequest) {
+		t.Helper()
+		before := fx.wantRows(t, run, 1)
+		fx.wantSent(t, run, 0, func() { fx.wantRefusal(t, req, ReasonNotWaited) })
 		fx.wantSameRows(t, run, before)
+		if row := fx.oneRow(t, run); row.CancelRequestedAt != nil {
+			t.Fatalf("row = %+v, want no cancel request", row)
+		}
+	}
+
+	t.Run("The row of the start", func(t *testing.T) {
+		run, step := fx.newRun(t), uuid.NewString()
+		req := startRequest(run, step)
+		fx.wantAdmission(t, req, taskAdmissionPending)
+		if row := fx.oneRow(t, run); row.StartMode != taskStartModeStarted || row.Waited || len(row.Joins) != 0 {
+			t.Fatalf("row = %+v, want the start mode started and no waiter", row)
+		}
+		before := fx.rows(t, run)
+		fx.wantAdmission(t, req, taskAdmissionPending)
+		fx.wantRefusal(t, taskRequestOf(CrossTenantKindTaskStart, run, step), ReasonConflict)
+		fx.wantSameRows(t, run, before)
+
+		runner := &taskRunner{}
+		fx.exec(t, `UPDATE varroa.run_agent_tasks SET task_tenant_uid = 'uid-1' WHERE run_id = $1`, run.id)
+		doJobs(fx.startWorker(runner).next)
+		if len(runner.starts) != 1 || runner.starts[0].Caller.Wait != pipeapi.WaitStarted {
+			t.Fatalf("asks = %+v, want one with the wait mode started", runner.starts)
+		}
+		fx.exec(t, `UPDATE varroa.run_agent_tasks SET admission = 'refused' WHERE run_id = $1`, run.id)
+	})
+	t.Run("An abort before the handle keeps the task run", func(t *testing.T) {
+		run, step := fx.newRun(t), uuid.NewString()
+		fx.wantAdmission(t, startRequest(run, step), taskAdmissionPending)
+		keeps(t, run, taskRequestOf(CrossTenantKindTaskCancel, run, step))
+		fx.exec(t, `UPDATE varroa.run_agent_tasks SET admission = 'refused' WHERE run_id = $1`, run.id)
+	})
+	for _, name := range []string{"A stop of the start does not touch a join", "A stop of a started task run"} {
+		t.Run(name, func(t *testing.T) {
+			run, step, _ := fx.started(t)
+			cancel := taskRequestOf(CrossTenantKindTaskCancel, run, step)
+			keeps(t, run, cancel)
+			fx.wantAdmission(t, joinRequest(run, step, joinA), taskAdmissionAccepted)
+			if !fx.oneRow(t, run).Waited {
+				t.Fatal("the join did not take effect, so the test proves nothing")
+			}
+			keeps(t, run, cancel)
+			fx.exec(t, `UPDATE varroa.run_agent_tasks SET waited = false WHERE run_id = $1`, run.id)
+		})
+	}
+	t.Run("A failed admission answers that admission", func(t *testing.T) {
+		run, step := fx.newRun(t), uuid.NewString()
+		fx.wantAdmission(t, startRequest(run, step), taskAdmissionPending)
+		fx.exec(t, `UPDATE varroa.run_agent_tasks SET admission = 'refused', admission_reason = 'EXPIRED' WHERE run_id = $1`, run.id)
+		before := fx.rows(t, run)
+		if got := fx.wantAdmission(t, taskRequestOf(CrossTenantKindTaskCancel, run, step), taskAdmissionRefused); got.AdmissionReason != ReasonExpired {
+			t.Fatalf("answer = %+v", got)
+		}
+		fx.wantSameRows(t, run, before)
+	})
+	t.Run("A session that ended answers its end state", func(t *testing.T) {
+		run, step, session := fx.started(t)
+		fx.endSession(t, session, "completed")
+		before := fx.rows(t, run)
+		if got := fx.wantAdmission(t, taskRequestOf(CrossTenantKindTaskCancel, run, step), taskAdmissionAccepted); got.State != "completed" {
+			t.Fatalf("answer = %+v", got)
+		}
+		fx.wantSameRows(t, run, before)
+	})
+	t.Run("The build ends before the task run", func(t *testing.T) {
+		for _, result := range []string{"SUCCESS", "FAILURE", "ABORTED"} {
+			run, _, session := fx.started(t)
+			fx.completeWith(t, run, result)
+			// A waited task run of the same end gets its cancel, so the round did its work.
+			waited, _, _ := fx.linked(t)
+			fx.completeWith(t, waited, result)
+			fx.round(t, nil)
+			if fx.oneRow(t, waited).CancelReason != taskCancelBuildEnded {
+				t.Fatalf("%s: the round cancelled no waited task run", result)
+			}
+			if row := fx.oneRow(t, run); row.CancelRequestedAt != nil || row.State != "running" {
+				t.Fatalf("%s: row = %+v, want a running task run with no cancel request", result, row)
+			}
+			fx.endSession(t, session, "completed")
+		}
 	})
 }

@@ -22,7 +22,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
@@ -55,8 +58,13 @@ public final class TaskStepHarness {
 
     static final String RUN_ID = "018f2a00-0000-7000-8000-00000000aaaa";
     static final String TASK_RUN = "018f2a00-0000-7000-8000-00000000bbbb";
+    /** The step id of a started task run, for a join with no start. */
+    static final String STARTED_STEP = "018f2a00-0000-4000-8000-00000000eeee";
+    /** Gives a script the handle {@code h} of {@link #STARTED_STEP}. */
+    static final String HANDLE = "def h = new varroa.VarroaTaskHandle([stepId: '" + STARTED_STEP + "', attempt: 1], this)\n";
 
     private static final String STEP_ID = "018f2a00-0000-4000-8000-00000000cccc";
+    private static final String JOIN_ID = "018f2a00-0000-4000-8000-00000000dddd";
     private static final Path CONTRACT = Path.of("..", "internal", "recordstore", "testdata", "agenttask_step");
 
     /** The delay between two calls of a step under test. */
@@ -69,14 +77,27 @@ public final class TaskStepHarness {
     volatile Function<JSONObject, Reply> onStatus = body -> running();
     volatile Function<JSONObject, Reply> onCancel = body -> running();
 
+    /** The step ids whose step returned its handle. A cancel of such a step is always the stop of a join. */
+    private final Set<String> returned = ConcurrentHashMap.newKeySet();
+    private final List<String> joinsWithNoId = new CopyOnWriteArrayList<>();
+
+    /** Starts the stub. It refuses the cancel of a join with no {@code join_id}, and {@link #stop} then fails. */
     void start(Path tokenDir) throws IOException {
+        returned.add(STARTED_STEP);
         stub.setTaskResponder(body -> {
             switch (body.getString("kind")) {
                 case "task_start":
                     return onStart.apply(body);
                 case "task_status":
+                    if (body.has("join")) {
+                        returned.add(body.getString("step_id"));
+                    }
                     return onStatus.apply(body);
                 default:
+                    if (!body.has("join_id") && returned.contains(body.getString("step_id"))) {
+                        joinsWithNoId.add(body.toString());
+                        return reason("NOT_WAITED");
+                    }
                     return onCancel.apply(body);
             }
         });
@@ -97,6 +118,7 @@ public final class TaskStepHarness {
         RunStatePusher.setEpochForTesting(0L);
         stub.release();
         stub.stop();
+        assertEquals("the cancel of a join has no join_id", List.of(), joinsWithNoId);
     }
 
     /**
@@ -131,12 +153,14 @@ public final class TaskStepHarness {
 
     /**
      * Compares a request with its file in the test data of the recorder, which sends the same bytes. A step
-     * makes a random step id, so the file holds {@link #STEP_ID}. On a slow machine a push can come before the
-     * checkpoint, so the file always holds the generation 1. With {@code -Dvarroa.record=true} it writes the file.
+     * makes a random step id, so the file holds {@link #STEP_ID}, and {@link #JOIN_ID} for the id of a join.
+     * On a slow machine a push can come before the checkpoint, so the file always holds the generation 1.
+     * With {@code -Dvarroa.record=true} it writes the file.
      */
     static void assertContract(String file, String body) throws IOException {
-        String stepId = JSONObject.fromObject(body).getString("step_id");
-        String want = body.replace(stepId, STEP_ID)
+        JSONObject request = JSONObject.fromObject(body);
+        String want = body.replace(request.getString("step_id"), STEP_ID)
+                .replace(request.optString("join_id", JOIN_ID), JOIN_ID)
                 .replaceFirst("\"state_generation\":[1-9][0-9]*", "\"state_generation\":1") + "\n";
         Path path = CONTRACT.resolve(file);
         if (Boolean.getBoolean("varroa.record")) {
@@ -189,6 +213,11 @@ public final class TaskStepHarness {
 
     List<JSONObject> statuses() {
         return bodies(MiteLoopbackClient.TASK_STATUS_PATH);
+    }
+
+    /** The status requests of a join. */
+    List<JSONObject> joins() {
+        return statuses().stream().filter(status -> status.has("join")).toList();
     }
 
     List<JSONObject> cancels() {
@@ -341,17 +370,25 @@ public final class TaskStepHarness {
         final VarroaAgentTaskExecution execution;
         final CompletableFuture<Object> outcome = new CompletableFuture<>();
         final Run<?, ?> run;
+        /** While {@code true}, the context finds no build, as before Jenkins loaded it. */
+        volatile boolean buildIsMissing;
 
-        private Direct(WorkflowRun run, boolean propagate, Supplier<ListenableFuture<Void>> saves) throws Exception {
+        private Direct(WorkflowRun run, Supplier<ListenableFuture<Void>> saves,
+                Function<StepContext, VarroaAgentTaskExecution> make) throws Exception {
             this.run = run;
             StepContext context = mock(StepContext.class);
-            when(context.get(Run.class)).thenAnswer(i -> run);
+            when(context.get(Run.class)).thenAnswer(i -> {
+                if (buildIsMissing) {
+                    throw new IOException("no build");
+                }
+                return run;
+            });
             when(context.get(FlowExecution.class)).thenReturn(run.getExecution());
             when(context.get(TaskListener.class)).thenReturn(TaskListener.NULL);
             when(context.saveState()).thenAnswer(i -> saves.get());
             doAnswer(i -> outcome.complete(i.getArgument(0))).when(context).onSuccess(any());
             doAnswer(i -> outcome.completeExceptionally(i.getArgument(0))).when(context).onFailure(any());
-            execution = new VarroaAgentTaskExecution(context, "review", Map.of("pr", "7"), propagate);
+            execution = make.apply(context);
         }
 
         /** The failure of the step. */
@@ -375,9 +412,30 @@ public final class TaskStepHarness {
     }
 
     static Direct direct(WorkflowRun run, boolean propagate, Supplier<ListenableFuture<Void>> saves) throws Exception {
+        return direct(run, saves, context ->
+                VarroaAgentTaskExecution.start(context, "review", Map.of("pr", "7"), true, propagate));
+    }
+
+    /** A start with {@code wait: false}. */
+    static Direct directNoWait(WorkflowRun run, boolean propagate) throws Exception {
+        return direct(run, () -> Futures.immediateFuture(null), context ->
+                VarroaAgentTaskExecution.start(context, "review", Map.of("pr", "7"), false, propagate));
+    }
+
+    /** A join of {@link #STARTED_STEP}. */
+    static Direct directJoin(WorkflowRun run, Supplier<ListenableFuture<Void>> saves) throws Exception {
+        return direct(run, saves, context -> VarroaAgentTaskExecution.join(context, STARTED_STEP, 1));
+    }
+
+    static Direct directJoin(WorkflowRun run) throws Exception {
+        return directJoin(run, () -> Futures.immediateFuture(null));
+    }
+
+    private static Direct direct(WorkflowRun run, Supplier<ListenableFuture<Void>> saves,
+            Function<StepContext, VarroaAgentTaskExecution> make) throws Exception {
         // Jenkins does not know such an execution, so the periodic work would cancel it as a lost one.
         new VarroaTaskWaitWork.Stopping().onBeforeShutdown();
-        return new Direct(run, propagate, saves);
+        return new Direct(run, saves, make);
     }
 
     static Direct direct(WorkflowRun run) throws Exception {

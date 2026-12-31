@@ -56,12 +56,16 @@ type TaskAnswer struct {
 	EndedAt        *time.Time `json:"ended_at,omitempty"`
 }
 
-// taskStatus answers a poll. It writes nothing and takes no row lock, so a poll
-// waits for no writer. One snapshot holds the owner and the link row: a cell that
-// loses the run during the poll never reads the row of the new owner.
+// taskStatus answers a poll. A plain poll writes nothing and takes no row lock, so
+// it waits for no writer. One snapshot holds the owner and the link row: a cell that
+// loses the run during the poll never reads the row of the new owner. A poll of a
+// join takes the locks of a write, in taskJoinStatus.
 func taskStatus(ctx context.Context, pool *pgxpool.Pool, deps AgentTaskDeps, req CrossTenantRequest) (CrossTenantResponse, error) {
 	if refusal := taskRequestRefusal(deps, req); refusal != nil {
 		return *refusal, nil
+	}
+	if req.Join {
+		return taskJoinStatus(ctx, pool, deps, req)
 	}
 	var resp CrossTenantResponse
 	err := inTaskTx(ctx, pool, oneSnapshot, func(tx pgx.Tx) (bool, error) {
@@ -70,7 +74,7 @@ func taskStatus(ctx context.Context, pool *pgxpool.Pool, deps AgentTaskDeps, req
 			return false, err
 		}
 		if refusal == nil && facts.row == nil {
-			refusal = taskRefusal(ReasonNotFound, "this run started no task run with this step")
+			refusal = taskRowMissing()
 		}
 		if refusal != nil {
 			resp = *refusal
@@ -83,6 +87,11 @@ func taskStatus(ctx context.Context, pool *pgxpool.Pool, deps AgentTaskDeps, req
 		return CrossTenantResponse{}, err
 	}
 	return resp, nil
+}
+
+// taskRowMissing refuses a key that has no row of the calling run.
+func taskRowMissing() *CrossTenantResponse {
+	return taskRefusal(ReasonNotFound, "this run started no task run with this step")
 }
 
 // present gives the state of the task run: the one of the session, or the copy

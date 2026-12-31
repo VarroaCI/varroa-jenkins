@@ -24,6 +24,7 @@ import jenkins.model.CauseOfInterruption;
 import jenkins.util.Timer;
 
 import org.jenkinsci.plugins.varroamiteauth.VarroaTaskOps.Kind;
+import org.jenkinsci.plugins.varroamiteauth.VarroaTaskOps.Purpose;
 import org.jenkinsci.plugins.varroamiteauth.VarroaTaskOps.TaskKey;
 import org.jenkinsci.plugins.varroamiteauth.VarroaTaskOps.TaskReply;
 import org.jenkinsci.plugins.workflow.flow.FlowDurabilityHint;
@@ -37,6 +38,10 @@ import org.jenkinsci.plugins.workflow.steps.StepExecution;
  * One call of the agent task step. The call has a random step id, which the saved program holds before
  * the first request leaves Jenkins. So a build that resumes, on this cell or on another one, continues
  * the same task run and never starts a second one.
+ *
+ * <p>A join is such an execution too. It has the key of its handle, an id of its own, and its own
+ * checkpoint, and its first request is a status that names the join. {@link #start} only writes the wait
+ * entry on the CPS thread, so {@code join()} suspends the script and blocks nothing.
  *
  * <p>The step blocks no thread while it waits. The Timer pool holds 10 threads for all of Jenkins, so it
  * only starts work. Each HTTP call runs on {@link Computer#threadPoolForRemoting}.
@@ -54,10 +59,11 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
     private static final String SAVE = "the save of the program";
     private static final String CHECKPOINT = "the checkpoint of the stored state";
     private static final String REQUEST = "the admission of the start";
+    private static final String JOIN_REQUEST = "the answer of the join";
 
     /** What the step does now. The saved program holds it. */
     enum Phase {
-        /** Saves the program, takes a checkpoint, and sends the start until the recorder answers it. */
+        /** Saves the program, takes a checkpoint, and sends the start or the join until the recorder answers it. */
         STARTING,
         /** The recorder holds the reservation. The step polls until it has a task run. */
         ADMITTED,
@@ -69,7 +75,7 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
 
     /** The facts that permit the removal of the wait entry. With none of them, the entry stays. */
     private enum EntryFact {
-        /** The step returns its handle, or it fails on the end state of its task run. */
+        /** The step returns its handle, or it fails on the end state of its task run. With no wait, that run can go on. */
         RUN_ENDED,
         /** The recorder refused the step or failed its admission. */
         REFUSED,
@@ -82,6 +88,10 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
     private final String task;
     private final LinkedHashMap<String, String> inputs;
     private final boolean propagate;
+    /** {@code true} for a start with {@code wait: false}. A program of an earlier version has no such field and waits. */
+    private final boolean noWait;
+    /** The id of a join, or null for a start. A program of an earlier version holds a start. */
+    private final String joinId;
 
     private TaskKey key;
     private String stageId = "";
@@ -95,7 +105,11 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
 
     /** {@code true} in the process that ran {@link #start}. A restored copy can be older than a request. */
     private transient boolean firstProcess;
+    /** The step id and the attempt of the handle of a join, for {@link #start}. */
+    private transient TaskKey handle;
     private transient boolean requestSent;
+    /** {@code true} after a resume that did not find its build. */
+    private transient boolean resumeFailed;
     private transient boolean finished;
     private transient boolean cancelling;
     private transient Throwable stopCause;
@@ -107,16 +121,41 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
     private transient String shownState;
     private transient volatile Run<?, ?> run;
 
-    VarroaAgentTaskExecution(StepContext context, String task, Map<String, String> inputs, boolean propagate) {
+    private VarroaAgentTaskExecution(StepContext context, String task, Map<String, String> inputs, boolean wait,
+            boolean propagate, String joinId) {
         super(context);
         this.task = task;
         this.inputs = new LinkedHashMap<>(inputs);
+        this.noWait = !wait;
         this.propagate = propagate;
+        this.joinId = joinId;
+    }
+
+    /** The execution of a start. */
+    static VarroaAgentTaskExecution start(StepContext context, String task, Map<String, String> inputs, boolean wait,
+            boolean propagate) {
+        return new VarroaAgentTaskExecution(context, task, inputs, wait, propagate, null);
+    }
+
+    /** The execution of a join of the handle with {@code stepId} and {@code attempt}. */
+    static VarroaAgentTaskExecution join(StepContext context, String stepId, int attempt) {
+        VarroaAgentTaskExecution join =
+                new VarroaAgentTaskExecution(context, "", Map.of(), true, true, UUID.randomUUID().toString());
+        join.handle = new TaskKey("", "", stepId, attempt);
+        return join;
     }
 
     @Override
     public String taskStepId() {
-        return key == null ? "" : key.stepId;
+        return key == null ? "" : entry().executionId;
+    }
+
+    private Purpose purpose() {
+        return joinId != null ? Purpose.JOIN : noWait ? Purpose.START_NO_WAIT : Purpose.START;
+    }
+
+    private String verb() {
+        return joinId == null ? "start" : "join";
     }
 
     // ---- The start ----
@@ -127,14 +166,16 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
         String runId = VarroaRunRecorder.runIdOf(build);
         if (runId.isEmpty()) {
             throw VarroaTaskArguments.refused(
-                    "this build has no run id. Only a build that Varroa claimed can start an agent task");
+                    "this build has no run id. Only a build that Varroa claimed can " + verb() + " an agent task");
         }
         FlowDurabilityHint level = getContext().get(FlowExecution.class).getDurabilityHint();
         if (level != FlowDurabilityHint.MAX_SURVIVABILITY) {
             throw VarroaTaskArguments.refused("the durability level of this build is " + level
                     + ". Set the durability level of the job to MAX_SURVIVABILITY");
         }
-        key = new TaskKey(build.getParent().getFullName(), runId, UUID.randomUUID().toString(), 1);
+        String jobPath = build.getParent().getFullName();
+        key = joinId == null ? new TaskKey(jobPath, runId, UUID.randomUUID().toString(), 1)
+                : new TaskKey(jobPath, runId, handle.stepId, handle.attempt);
         stageId = VarroaTaskOps.stageId(getContext().get(FlowNode.class));
         VarroaTaskWaitAction.add(build, entry());
         synchronized (this) {
@@ -217,10 +258,12 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
                     return;
                 }
                 requestSent = true;
-                operation = REQUEST;
+                operation = joinId == null ? REQUEST : JOIN_REQUEST;
                 sent = checkpoint;
             }
-            onStartReply(attempt, VarroaTaskOps.start(key, sent, task, inputs, true, stageId));
+            onStartReply(attempt, joinId == null
+                    ? VarroaTaskOps.start(key, sent, task, inputs, !noWait, stageId)
+                    : VarroaTaskOps.join(key, joinId, sent));
         });
     }
 
@@ -250,7 +293,7 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
             if (!current(Phase.STARTING, attempt)) {
                 return;
             }
-            text = "the start did not end in " + VarroaPollPolicy.TASK_LIMIT_MILLIS / 1000
+            text = "the " + verb() + " did not end in " + VarroaPollPolicy.TASK_LIMIT_MILLIS / 1000
                     + " seconds. The step waited for " + operation + (lastAnswer == null ? "" : ", and the last answer is " + lastAnswer);
         }
         String stopped = RunStatePusher.stopCauseOf(run, key.runId);
@@ -304,6 +347,11 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
             return;
         }
         String state = reply.get("state");
+        // A start with no wait returns the handle of each task run that started, and a skipped one did not start.
+        if (noWait && !VarroaTaskOps.STATE_SKIPPED.equals(state)) {
+            finish(from, attempt, reply);
+            return;
+        }
         if (!VarroaTaskOps.hasEnded(state)) {
             if (enter(from, attempt, Phase.LINKED)) {
                 show(reply);
@@ -311,15 +359,30 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
             return;
         }
         if (!propagate || VarroaTaskOps.STATE_COMPLETED.equals(state)) {
-            Map<String, Object> handle = VarroaTaskOps.handleMap(key, reply);
-            if (claim(from, attempt)) {
-                end(EntryFact.RUN_ENDED, () -> getContext().onSuccess(handle));
-            }
+            finish(from, attempt, reply);
             return;
         }
-        String text = VarroaTaskOps.endText(task, reply);
+        String text = VarroaTaskOps.endText(taskName(reply), reply);
         fail(from, attempt, EntryFact.RUN_ENDED, VarroaTaskOps.STATE_CANCELLED.equals(state)
                 ? aborted(text) : VarroaTaskArguments.refused(trimmed(text)));
+    }
+
+    /** Returns the handle of {@code reply}. */
+    private void finish(Phase from, int attempt, TaskReply reply) {
+        Map<String, Object> handle = VarroaTaskOps.handleMap(key, reply);
+        if (claim(from, attempt)) {
+            end(EntryFact.RUN_ENDED, () -> {
+                if (noWait) {
+                    show(reply);
+                }
+                getContext().onSuccess(handle);
+            });
+        }
+    }
+
+    /** A join has only the handle, so the recorder names its task. */
+    private String taskName(TaskReply reply) {
+        return joinId == null ? task : reply.get("task");
     }
 
     /** Moves to a phase that polls, and schedules the next poll. A stop in between wins. */
@@ -347,7 +410,9 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
                     return;
                 }
             }
-            onStatusReply(in, attempt, VarroaTaskOps.status(key));
+            // Each poll of a join names it. An effective join needs no checkpoint, so an old one does no harm.
+            onStatusReply(in, attempt, joinId == null ? VarroaTaskOps.status(key)
+                    : VarroaTaskOps.join(key, joinId, checkpoint));
         });
     }
 
@@ -385,7 +450,7 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
 
     /** A refusal is a fact of the recorder. A fault such as {@code INTERNAL} is none, so its entry stays. */
     private void failOnRefusal(Phase in, int attempt, TaskReply reply) {
-        String text = VarroaTaskOps.refusalText(run, reply);
+        String text = VarroaTaskOps.refusalText(run, reply, purpose());
         fail(in, attempt, reply.isRefusal() ? EntryFact.REFUSED : null,
                 VarroaTaskOps.REASON_RUN_ENDED.equals(reply.reason)
                         ? aborted("Varroa ended the run of this build: " + text)
@@ -407,8 +472,19 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
             }
             phase = Phase.CANCELLING;
         }
-        // A failure here leaves the phase, so onResume() sends the cancel.
-        build();
+        try {
+            build();
+        } catch (IOException | InterruptedException | RuntimeException e) {
+            synchronized (this) {
+                if (resumeFailed && !finished) {
+                    // No resume comes any more, so Jenkins ends the step, and VarroaTaskWaitWork cancels its entry.
+                    throw e;
+                }
+            }
+            // Jenkins ends the step at an exception of this method. The phase stays, so onResume() acts on it.
+            LOGGER.log(Level.WARNING, "varroaAgentTask: the build of a stopped step is not loaded yet", e);
+            return;
+        }
         synchronized (this) {
             first = !cancelling;
             cancelling = true;
@@ -465,7 +541,7 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
                     return;
                 }
             }
-            TaskReply reply = VarroaTaskOps.cancel(key);
+            TaskReply reply = VarroaTaskOps.cancel(key, joinId);
             if (!VarroaTaskOps.endsCancel(reply)) {
                 armCancel();
                 return;
@@ -529,7 +605,12 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
                     return;
                 }
             } catch (IOException | InterruptedException e) {
+                resumeFailed = true;
                 LOGGER.log(Level.WARNING, "varroaAgentTask: the build of a restored step is gone", e);
+                if (claim(Phase.CANCELLING, key.attempt)) {
+                    // A stop came first, and nothing else ends its step. The entry stays for VarroaTaskWaitWork.
+                    later(() -> end(null, () -> getContext().onFailure(interruption())), 0L);
+                }
                 return;
             }
             saved = phase;
@@ -571,9 +652,12 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
 
     // ---- The end ----
 
-    /** {@code true} while this execution waits in {@code in} for {@code attempt} and its build runs. The caller holds the monitor. */
+    /**
+     * {@code true} while this execution waits in {@code in} for {@code attempt} and its build runs. A build that a
+     * restored execution did not find counts as running. The caller holds the monitor.
+     */
     private boolean current(Phase in, int attempt) {
-        return !finished && phase == in && key.attempt == attempt && run.isBuilding();
+        return !finished && phase == in && key.attempt == attempt && (run == null || run.isBuilding());
     }
 
     private void fail(Phase in, int attempt, EntryFact fact, Throwable cause) {
@@ -599,7 +683,7 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
     private void end(EntryFact fact, Runnable outcome) {
         try {
             if (fact != null) {
-                VarroaTaskWaitAction.remove(run, key.stepId);
+                VarroaTaskWaitAction.remove(run, entry().executionId);
             }
         } catch (IOException | RuntimeException e) {
             LOGGER.log(Level.WARNING, "varroaAgentTask: could not save the build record of " + run, e);
@@ -610,7 +694,7 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
     }
 
     private VarroaTaskWaitAction.Entry entry() {
-        return new VarroaTaskWaitAction.Entry(key.stepId, key.attempt, key.stepId);
+        return new VarroaTaskWaitAction.Entry(key.stepId, key.attempt, joinId == null ? key.stepId : joinId);
     }
 
     private Run<?, ?> build() throws IOException, InterruptedException {
@@ -641,7 +725,7 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
             shownState = state;
         }
         String url = reply.get("url");
-        print("the task run " + reply.get("task_run") + " of the task " + task + " is " + state
+        print("the task run " + reply.get("task_run") + " of the task " + taskName(reply) + " is " + state
                 + (url.isEmpty() ? "" : ". " + url));
     }
 

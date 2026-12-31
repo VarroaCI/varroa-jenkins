@@ -2,13 +2,18 @@ package org.jenkinsci.plugins.varroamiteauth;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import com.google.common.util.concurrent.Futures;
 
 import hudson.model.Computer;
 import hudson.model.Result;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.List;
@@ -199,6 +204,52 @@ public class VarroaAgentTaskStopTest {
         }
     }
 
+    /**
+     * A stop before the resume can find no build. It leaves no exception, because Jenkins would end the step with
+     * no cancel, and the resume sends that cancel. When the resume finds no build either, it ends the step one time
+     * with the interruption, and the wait entry stays for the periodic work.
+     */
+    @Test
+    public void stopBeforeTheResumeKeepsTheCancel() throws Exception {
+        WorkflowRun run = TaskStepHarness.idleBuild(j, "alpha");
+        for (boolean found : new boolean[] {true, false}) {
+            harness.stub.requests.clear();
+            Direct step = TaskStepHarness.direct(run).started();
+            TaskStepHarness.await("wait", () -> !harness.statuses().isEmpty());
+            step.buildIsMissing = true;
+            // A restored execution knows no build, and it has no scheduled poll.
+            synchronized (step.execution) {
+                set(step.execution, "run", null);
+                step.execution.stop(new InterruptedException("stopped"));
+            }
+            assertFalse(step.outcome.isDone());
+            assertEquals(0, harness.cancels().size());
+            step.buildIsMissing = !found;
+            step.execution.onResume();
+            assertEquals("stopped", step.failure().getMessage());
+            assertEquals(found ? 1 : 0, harness.cancels().size());
+            assertEquals(!found, step.hasEntry());
+            step.execution.stop(new InterruptedException("again"));
+            verify(step.execution.getContext(), times(1)).onFailure(any());
+        }
+    }
+
+    /** With no stop, a resume that finds no build ends nothing. Jenkins ends the step at the exception of a later stop. */
+    @Test
+    public void stopAfterAResumeWithNoBuildThrows() throws Exception {
+        Direct step = TaskStepHarness.direct(TaskStepHarness.idleBuild(j, "alpha")).started();
+        TaskStepHarness.await("wait", () -> !harness.statuses().isEmpty());
+        step.buildIsMissing = true;
+        synchronized (step.execution) {
+            set(step.execution, "run", null);
+            step.execution.onResume();
+        }
+        assertThrows(IOException.class, () -> step.execution.stop(new InterruptedException("stopped")));
+        assertFalse(step.outcome.isDone());
+        assertEquals(0, harness.cancels().size());
+        assertTrue(step.hasEntry());
+    }
+
     private static void set(Object target, String name, Object value) throws ReflectiveOperationException {
         Field field = VarroaAgentTaskExecution.class.getDeclaredField(name);
         field.setAccessible(true);
@@ -263,6 +314,6 @@ public class VarroaAgentTaskStopTest {
 
     private boolean ends(Reply reply) {
         harness.onCancel = body -> reply;
-        return VarroaTaskOps.endsCancel(VarroaTaskOps.cancel(new TaskKey("alpha", TaskStepHarness.RUN_ID, "s", 1)));
+        return VarroaTaskOps.endsCancel(VarroaTaskOps.cancel(new TaskKey("alpha", TaskStepHarness.RUN_ID, "s", 1), null));
     }
 }
