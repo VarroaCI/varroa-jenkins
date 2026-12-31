@@ -119,10 +119,14 @@ const TABLES = {
 
 export type LabelKind = keyof typeof TABLES;
 
+/** own reads a key that the table itself holds. An inherited name, such as "constructor", is no key. */
+export function own<T>(table: Record<string, T>, key: string): T | undefined {
+  return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
+}
+
 /** labelFor returns the copy for a value, or the value itself when none is set. */
 export function labelFor(kind: LabelKind, value: string): string {
-  const table = TABLES[kind] as Record<string, string>;
-  return table[value] ?? value;
+  return own(TABLES[kind] as Record<string, string>, value) ?? value;
 }
 
 /** actorText names who decided or cancelled. A build that the caller can read is an object. */

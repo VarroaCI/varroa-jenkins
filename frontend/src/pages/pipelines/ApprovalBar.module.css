@@ -1,0 +1,108 @@
+.bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  font-size: 13.5px;
+}
+
+.title {
+  margin: 0;
+  color: var(--warn-text);
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.row + .row {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-strong);
+}
+
+.what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.what > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.what a {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}
+
+.branch {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.show {
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.reason {
+  flex: 0 1 240px;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.reason::placeholder {
+  color: var(--text-2);
+}
+
+.reason:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.note,
+.refusal {
+  margin: 0;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.note {
+  color: var(--text-2);
+}
+
+.refusal {
+  color: var(--bad-text);
+  font-weight: 600;
+}

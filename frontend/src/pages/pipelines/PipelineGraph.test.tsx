@@ -1,9 +1,11 @@
 import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import type { RunStage } from "../../types";
+import { createRunTask } from "../../test/agentTaskFactories";
+import type { RunAgentTask, RunStage } from "../../types";
 import { PipelineGraph } from "./PipelineGraph";
 import { layoutPipeline, NODE_WIDTH, type GraphMark } from "./pipelineLayout";
+import { groupTasks } from "./runTasks";
 import { buildStageTree } from "./stageTree";
 
 // The body of GraphNode renders the icon of its status. A Profiler in the icon
@@ -44,9 +46,12 @@ const sequence = (count: number): RunStage[] =>
 
 const onSelect = vi.fn();
 const onToggle = vi.fn();
-const graph = (stages: RunStage[], marked?: GraphMark) => (
+const graph = (stages: RunStage[], marked?: GraphMark, agentTasks: RunAgentTask[] = []) => (
   <PipelineGraph
     layout={layoutPipeline(buildStageTree(stages), new Set())}
+    tasks={groupTasks(agentTasks, buildStageTree(stages).owner)}
+    hidden={new Map()}
+    panelOf={undefined}
     marked={marked}
     onSelect={onSelect}
     onToggle={onToggle}
@@ -125,6 +130,19 @@ describe("graph nodes", () => {
     const changed = stages.map((s) => (s.stageId === "250" ? { ...s, status: "FAILURE" } : { ...s }));
     rerender(graph(changed, { key: "1" }));
     expect(renders.mock.calls.map((c) => c[0])).toEqual(["FAILURE"]);
+  });
+
+  it("a change of one entry renders one node", () => {
+    const stages = sequence(500);
+    const tasks = (state: RunAgentTask["state"]) => [
+      createRunTask({ stepId: "a", stageId: "7" }),
+      createRunTask({ stepId: "b", stageId: "250", state }),
+    ];
+    const { rerender } = render(graph(stages, { key: "1" }, tasks("running")));
+    renders.mockClear();
+    rerender(graph(stages, { key: "1" }, tasks("completed")));
+    expect(renders).toHaveBeenCalledTimes(1);
+    expect(node("250")).toHaveTextContent("Completed");
   });
 
   it("A sequence of 1000 stages", () => {

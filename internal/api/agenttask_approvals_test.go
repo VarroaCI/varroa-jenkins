@@ -12,12 +12,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/approval"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/followup"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/pipeapi"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
@@ -72,7 +74,8 @@ func newTaskFollowUpApproval(t *testing.T) *taskApprovalFixture {
 	return newTaskApprovalFor(t, true)
 }
 
-func newTaskApprovalFor(t *testing.T, followUp bool) *taskApprovalFixture {
+// newTaskApprovalFor applies edits to the snapshot of the run before it stores the run.
+func newTaskApprovalFor(t *testing.T, followUp bool, edits ...func(*snapshot.Snapshot)) *taskApprovalFixture {
 	t.Helper()
 	inner, source, _, _ := newTaskRunFixture(t)
 	f := &taskApprovalFixture{
@@ -103,6 +106,9 @@ func newTaskApprovalFor(t *testing.T, followUp bool) *taskApprovalFixture {
 			SHA256: "bundle-sha", Head: "head-sha", PullRequestNumber: 58, PullRequestURL: taskPullURL,
 			Conflicts: []string{"a.go"},
 		}
+	}
+	for _, edit := range edits {
+		edit(&snap)
 	}
 	values, err := snap.Context()
 	if err != nil {
@@ -548,6 +554,65 @@ func TestApproveFollowUpAfterLostAnswer(t *testing.T) {
 		row := f.row()
 		if row.State != agent.StateCancelled || taskPullRequestRecord(t, row).Head != "head-1" {
 			t.Errorf("run = %s, record head %q; want cancelled with the start head", row.State, taskPullRequestRecord(t, row).Head)
+		}
+	})
+}
+
+// TestApprovalNeedsTheTaskTenant answers the approval of a task run that a build of
+// another tenant started. The task is in team-a, and the build is in team-m.
+func TestApprovalNeedsTheTaskTenant(t *testing.T) {
+	const build = "0198f000-0000-7000-8000-00000000b007"
+	fixture := func(t *testing.T, taskRole, buildRole string) (*taskApprovalFixture, *auth.Claims) {
+		f := newTaskApprovalFor(t, false, func(s *snapshot.Snapshot) {
+			s.Trigger = snapshot.Trigger{Type: "pipeline", Key: "pipeline:team-m:" + build + ":step:1"}
+			s.RequestedBy = pipeapi.Actor("team-m", build)
+			s.Caller = &snapshot.Caller{Cluster: "core", Tenant: "team-m", RunID: build, StepID: "step", Attempt: 1, Wait: "waited"}
+		})
+		role := func(name string, verbs ...string) *v1alpha1.VarroaRole {
+			return &v1alpha1.VarroaRole{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: v1alpha1.VarroaRoleSpec{
+				APIRules: []v1alpha1.APIRule{{Resources: []string{"pipelines"}, Verbs: verbs}},
+			}}
+		}
+		bind := func(role, tenant string) *v1alpha1.VarroaRoleBinding {
+			return &v1alpha1.VarroaRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: tenant}, Spec: v1alpha1.VarroaRoleBindingSpec{
+				Subjects: []v1alpha1.SubjectRef{{Kind: "User", Name: "caller"}}, RoleRef: role,
+				Scope: &v1alpha1.VarroaRoleBindingScope{Tenants: []v1alpha1.TenantScope{{Name: tenant}}},
+			}}
+		}
+		f.deps.Authorizer = testResolverAndAuthorizer(
+			[]*v1alpha1.VarroaRole{role("reader", "read"), role("writer", "read", "write")},
+			[]*v1alpha1.VarroaRoleBinding{bind(taskRole, "team-a"), bind(buildRole, "team-m")},
+		)
+		f.router = NewRouter(f.deps)
+		return f, &auth.Claims{Subject: "caller", IssuedAt: time.Now()}
+	}
+
+	t.Run("A writer of the build tenant alone cannot answer", func(t *testing.T) {
+		f, caller := fixture(t, "reader", "writer")
+		// The caller reads the approval, so each refusal comes from the write check.
+		if rec := f.do(t, caller, http.MethodGet, "/assistant/approvals?state=pending&session="+f.run.String(), nil); !strings.Contains(rec.Body.String(), f.id.String()) {
+			t.Fatalf("the approvals read = %d %s, want the approval", rec.Code, rec.Body)
+		}
+		for _, verb := range []string{"approve", "deny"} {
+			if code, body := f.decide(caller, verb); code != http.StatusNotFound {
+				t.Errorf("%s = %d %v, want 404", verb, code, body)
+			}
+		}
+		if len(f.relay.pulls) != 0 {
+			t.Errorf("%d requests went to the forge", len(f.relay.pulls))
+		}
+		f.wantPending()
+	})
+
+	t.Run("A writer of the task tenant can answer", func(t *testing.T) {
+		for _, verb := range []string{"approve", "deny"} {
+			f, caller := fixture(t, "writer", "reader")
+			if code, body := f.decide(caller, verb); code != http.StatusOK {
+				t.Fatalf("%s = %d %v, want 200", verb, code, body)
+			}
+			if a, err := f.mem.GetApproval(t.Context(), f.id); err != nil || a.State == agent.ApprovalPending {
+				t.Errorf("the approval after %s = %+v, %v, want an answer", verb, a, err)
+			}
 		}
 	})
 }

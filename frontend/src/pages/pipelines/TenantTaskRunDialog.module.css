@@ -111,3 +111,13 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+.line {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--text);
+}
+
+.line + .line {
+  margin-top: 6px;
+}

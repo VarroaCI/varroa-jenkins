@@ -2723,7 +2723,7 @@ export interface RunChangeListResponse {
  * which read to refresh, and it renders no field of the payload.
  */
 export interface RunNotification {
-  kind: "run" | "stage" | "lock" | "input" | "wait";
+  kind: "run" | "stage" | "lock" | "input" | "wait" | "task";
   cluster: string;
   tenant: string;
   job_path: string;

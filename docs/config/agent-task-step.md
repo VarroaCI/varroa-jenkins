@@ -87,6 +87,14 @@ hours. Put the step in a `timeout` block to set a limit.
 An abort of the build, or a `timeout`, also cancels the task run. A restart of Jenkins does not
 cancel it. The step continues its wait, also when the build resumes on another cell.
 
+## Watch the task run
+
+On the [build page](../agents/agent-task-runs.md#the-task-runs-of-a-build-on-its-page), the stage of
+the step shows the state of its task runs. The state changes with no reload. Select the stage to see
+the exit code, the result, and the link **Open the task run**. When a task run waits for approval, a
+bar shows **Approve** and **Deny** to a person with write permission on the Tenant. While a task run
+is live, **Cancel** first tells you that it cancels the task runs that the build waits for.
+
 ## Write a result
 
 The command of the task writes `/varroa/out/result.json`. Varroa gives the content to the build as

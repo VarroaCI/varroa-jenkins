@@ -8,7 +8,7 @@ import { createHandlers } from "../../test/handlers";
 import { installMockEventSource, MockEventSource } from "../../test/mockEventSource";
 import { createAgentTask, createAgentTaskRun, createPullRequestState, createTaskApproval, createTaskSession, TASK_RUN_ID } from "../../test/agentTaskFactories";
 import type { AgentTask, AgentTaskPullRequestState, AgentTaskRun } from "../../types/agentTask";
-import type { AssistantApproval } from "../../types/assistant";
+import type { AssistantApproval, AssistantSession } from "../../types/assistant";
 import type { Permissions } from "../../types/auth";
 import TenantTaskPage from "./TenantTaskPage";
 import { RUN_REFRESH_MS, START_WAIT_MS } from "./agentTaskRuns";
@@ -504,5 +504,58 @@ describe("the automatic follow-ups of a task", () => {
   it("names a run that no person asked for as an automatic follow-up", async () => {
     renderTask({ runs: [createAgentTaskRun({ trigger: "follow_up" })] });
     expect(await screen.findByText("Automatic follow-up")).toBeInTheDocument();
+  });
+});
+
+describe("started by", () => {
+  const BUILD = { tenant: "payments", job: "payments/deploy", runId: "run-53", buildNumber: 53, url: "https://varroa.example/x" };
+  const show = async (session: Partial<AssistantSession>) => {
+    renderTask({
+      runs: [createAgentTaskRun()],
+      query: `&run=${TASK_RUN_ID}`,
+      handlers: [http.get(`/api/v1/assistant/sessions/${TASK_RUN_ID}`, () =>
+        HttpResponse.json({ session: createTaskSession(session), approvals: [] }))],
+    });
+    await screen.findByText("State");
+  };
+  const line = (name: string) => screen.queryByText(name, { selector: "dt" })?.nextElementSibling as HTMLElement | null | undefined;
+  const expectTenantAlone = (name: string) => {
+    expect(line(name)).toHaveTextContent(/^A build of payments$/);
+    expect(within(line(name)!).queryByRole("link")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/undefined|payments\/deploy|#53|run-53/);
+  };
+
+  it("A reader of the build gets the link", async () => {
+    await show({ startedBy: BUILD });
+    const link = within(line("Started by")!).getByRole("link", { name: "payments/deploy #53" });
+    expect(link).toHaveAttribute("href", "/pipelines/payments/payments%2Fdeploy/run-53");
+    expect(line("Cancelled by")).toBeUndefined();
+  });
+
+  it("A reader who cannot read the build", async () => {
+    await show({ startedBy: { tenant: "payments" } });
+    expectTenantAlone("Started by");
+  });
+
+  it("a build with one field absent counts as the tenant alone", async () => {
+    await show({ startedBy: { ...BUILD, buildNumber: undefined } });
+    expectTenantAlone("Started by");
+  });
+
+  it("A build cancelled the task run", async () => {
+    await show({ state: "cancelled", startedBy: BUILD, cancelledBy: BUILD });
+    expect(within(line("Cancelled by")!).getByRole("link", { name: "payments/deploy #53" })).toBeInTheDocument();
+  });
+
+  it("A build that the reader cannot read cancelled the task run", async () => {
+    await show({ state: "cancelled", startedBy: { tenant: "payments" }, cancelledBy: "run:payments" });
+    expectTenantAlone("Started by");
+    expectTenantAlone("Cancelled by");
+  });
+
+  it("A person started the task run", async () => {
+    await show({ state: "cancelled", cancelledBy: "alice@example.com" });
+    expect(line("Started by")).toBeUndefined();
+    expect(line("Cancelled by")).toHaveTextContent("alice@example.com");
   });
 });

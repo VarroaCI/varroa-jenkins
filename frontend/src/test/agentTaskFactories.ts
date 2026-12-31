@@ -1,5 +1,6 @@
 // Test factories for the agent task shapes.
 import type { AgentTask, AgentTaskPullRequestState, AgentTaskRun } from "../types/agentTask";
+import type { RunAgentTask } from "../types";
 import type { AssistantApproval, AssistantSession } from "../types/assistant";
 import { createAssistantApproval, createAssistantSession } from "./assistantFactories";
 
@@ -96,6 +97,44 @@ export function createTaskApproval(overrides: Partial<AssistantApproval> = {}): 
       files: ["package.json", "package-lock.json"],
       insertions: 12,
       deletions: 3,
+    },
+    ...overrides,
+  });
+}
+
+/** createRunTask is the full entry of a waited task run in a build. The reader may read the tenant of the task. */
+export function createRunTask(overrides: Partial<RunAgentTask> = {}): RunAgentTask {
+  return {
+    ...createShortRunTask(),
+    taskTenant: "tenant-a",
+    startMode: "waited",
+    waited: true,
+    runId: TASK_RUN_ID,
+    url: `https://varroa.example/pipelines/tenant-a/tasks/dependency-update?run=${TASK_RUN_ID}`,
+    startedAt: "2026-12-20T10:00:00Z",
+    ...overrides,
+  };
+}
+
+/** createShortRunTask is the entry of a reader who may not read the tenant of the task. */
+export function createShortRunTask(overrides: Partial<RunAgentTask> = {}): RunAgentTask {
+  return { stepId: "step-1", attempt: 1, stageId: "2", task: "dependency-update", state: "running", ...overrides };
+}
+
+/** createFollowUpApproval covers a push of two commits to the pull request of the task. */
+export function createFollowUpApproval(overrides: Partial<AssistantApproval> = {}): AssistantApproval {
+  return createTaskApproval({
+    tool: "update_pull_request",
+    arguments: {
+      repo: "https://git.example/acme/api.git",
+      branch: "varroa/dependency-update/1",
+      pullRequestNumber: 41,
+      pullRequestUrl: "https://git.example/acme/api/pulls/41",
+      commits: [{ sha: "a".repeat(40), subject: "Merge main" }, { sha: "b".repeat(40), subject: "Fix the lock file" }],
+      files: ["package.json", "package-lock.json"],
+      conflicts: ["package-lock.json"],
+      insertions: 4,
+      deletions: 2,
     },
     ...overrides,
   });

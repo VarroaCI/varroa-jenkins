@@ -118,3 +118,33 @@ is absent.
 An entry gives no right on the task run. The program in the sandbox writes `result`,
 so handle it as data. An assistant session below the data level `logs` gets no
 `result`. The session of another task gets `task` and `state` alone.
+
+## The task runs of a build on its page
+
+The build page shows the entries of `agentTasks`. A build with no entry shows no task run.
+
+- **The stage.** The **Pipeline** card marks a stage that has a task run, and it shows the
+  state of each run below the state of the stage. A stage shows at most three states and
+  the count of the others.
+- **The details.** Select the stage to see its task runs below the graph: the state, the
+  duration, the exit code, the pull request, and the result. The page cuts a long result.
+  It shows a number as the browser reads it, so give an exact large number as text.
+  The link **Open the task run** shows the full run. To close the details, use the close
+  button, or press `Escape` while the focus is in the details.
+- **Tasks outside a stage.** This block shows each task run that no stage of the build holds.
+- **A short entry** shows the name of the task and its state alone.
+
+When a task run waits for approval, a bar at the top of the page shows the change and
+its branch. The bar has no row for a short entry, or while the page cannot read the
+approval. **Show the change** opens the commits and the changed files. You can approve or
+deny on this page when you have write permission on the tenant of the task. Write
+permission on the tenant of the build gives no right to answer.
+
+While a task run is running or waits for approval, **Cancel** first asks you. It shows how
+many task runs end and how many continue, and it gives no number for a short entry. For a
+build with a task run, **Re-run**, **Replay**, and **Restart from stage** tell you that the
+new build starts new task runs.
+
+The page of a task run names the build in **Started by**, and in **Cancelled by** when a
+build cancelled the run. The name is a link when you can read the build. If you cannot, the
+line shows only the tenant of the build.

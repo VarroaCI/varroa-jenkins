@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useRef } from "react";
-import { ChevronDown } from "lucide-react";
+import { Bot, ChevronDown, Hand } from "lucide-react";
 import { plural } from "../../lib/plural";
 import {
   HEADING_HEIGHT,
@@ -10,6 +10,8 @@ import {
   type PipelineLayout,
   type PlacedHeading,
 } from "./pipelineLayout";
+import { stateList, taskMarks, taskState, type HiddenTasks, type TaskGroups } from "./runTasks";
+import { HiddenTasksMark } from "./StageFrame";
 import { describeStageStatus } from "./stageStatus";
 import { cutName, cutReason, describeStage, timeText } from "./stageText";
 import styles from "./PipelineGraph.module.css";
@@ -18,6 +20,13 @@ import styles from "./PipelineGraph.module.css";
 const SCROLL_MARGIN = 24;
 const TEXT_X = 40;
 const CLIP_ID = "pipeline-node-text";
+/** The mark of a task and the mark of a wait have this width in the name row. */
+const MARK_WIDTH = 16;
+/**
+ * The baselines of the text rows of a task node, by the count of its state lines.
+ * The first row is the stage. The rows stay in the box, so no node moves.
+ */
+const TASK_ROWS: Record<number, readonly number[]> = { 1: [41, 56], 2: [36, 47.5, 59], 3: [30, 40, 50, 60] };
 
 /** Each prop is a primitive value, so a change of one stage renders one node. */
 interface GraphNodeProps {
@@ -31,10 +40,30 @@ interface GraphNodeProps {
   /** The accessible name and the title. It holds each fact with no cut text. */
   text: string;
   marked: boolean;
+  /** The states of the first task runs, as TaskMarks.states. Empty for a stage with no task run. */
+  taskStates: string;
+  moreTasks: number;
+  /** The count of the task runs that a closed bundle hides. */
+  hiddenTasks: number;
+  hiddenWait: boolean;
+  /** True while the detail panel of the node is open. */
+  expanded: boolean;
 }
 
-const GraphNode = memo(function GraphNode({ id, x, y, name, code, time, reason, text, marked }: GraphNodeProps) {
+const GraphNode = memo(function GraphNode(props: GraphNodeProps) {
+  const { id, x, y, name, code, time, reason, text, marked, taskStates, moreTasks, hiddenTasks, hiddenWait, expanded } = props;
   const { icon: Icon, label, tone, running, notRun } = describeStageStatus(code);
+  const states = stateList(taskStates);
+  const rows = TASK_ROWS[states.length];
+  // Three state lines need the space below a smaller name row.
+  const dense = states.length === 3;
+  const iconY = dense ? 13 : 20;
+  const stateText = [label, time].filter(Boolean).join(" · ");
+  // The count of the hidden task runs takes the end of the name row, and the task mark is before it.
+  const countText = hiddenTasks > 0 ? String(hiddenTasks) : "";
+  const countWidth = countText ? MARK_WIDTH + 7 * countText.length + (hiddenWait ? MARK_WIDTH : 0) + 4 : 0;
+  const markWidth = states.length > 0 ? MARK_WIDTH + 2 : 0;
+  const end = NODE_WIDTH - 10;
   return (
     <g transform={`translate(${x} ${y})`}>
       <a
@@ -43,6 +72,7 @@ const GraphNode = memo(function GraphNode({ id, x, y, name, code, time, reason, 
         className={`${styles.node} ${notRun ? styles.notRun : ""}`}
         aria-label={text}
         aria-current={marked ? "true" : undefined}
+        aria-expanded={states.length > 0 ? expanded : undefined}
       >
         <title>{text}</title>
         {running && (
@@ -56,18 +86,56 @@ const GraphNode = memo(function GraphNode({ id, x, y, name, code, time, reason, 
           />
         )}
         <rect className={styles.box} x={1} y={1} width={NODE_WIDTH - 2} height={NODE_HEIGHT - 2} rx={11} />
-        <g transform="translate(22 20)" className={styles[`tone_${tone}`]}>
-          <circle className={styles.disc} r={10} />
+        <g transform={`translate(22 ${iconY})`} className={styles[`tone_${tone}`]}>
+          <circle className={styles.disc} r={dense ? 8.5 : 10} />
           <g className={running ? styles.spin : undefined}>
             <Icon x={-6} y={-6} size={12} strokeWidth={2.75} aria-hidden="true" />
           </g>
         </g>
-        <foreignObject x={TEXT_X} y={10} width={NODE_WIDTH - TEXT_X - 10} height={20}>
+        <foreignObject x={TEXT_X} y={iconY - 10} width={end - TEXT_X - markWidth - countWidth} height={20}>
           <div className={styles.name}>{cutName(name)}</div>
         </foreignObject>
+        {states.length > 0 && (
+          <Bot className={styles.taskMark} x={end - countWidth - 14} y={iconY - 7} size={14} aria-hidden="true" data-mark="task" />
+        )}
+        {countText && (
+          <g className={hiddenWait ? styles.waits : styles.hidden} data-mark="hidden-tasks">
+            <Bot x={end - countWidth + 4} y={iconY - 7} size={14} aria-hidden="true" />
+            <text className={styles.count} x={end - countWidth + 4 + MARK_WIDTH} y={iconY + 4}>{countText}</text>
+            {hiddenWait && <Hand x={end - 14} y={iconY - 7} size={14} aria-hidden="true" data-mark="approval" />}
+          </g>
+        )}
         <g clipPath={`url(#${CLIP_ID})`}>
-          <text className={styles.state} x={12} y={43}>{[label, time].filter(Boolean).join(" · ")}</text>
-          {reason && <text className={styles.reason} x={12} y={57}>{cutReason(reason)}</text>}
+          {states.length === 0 ? (
+            <>
+              <text className={styles.state} x={12} y={43}>{stateText}</text>
+              {reason && <text className={styles.reason} x={12} y={57}>{cutReason(reason)}</text>}
+            </>
+          ) : (
+            <>
+              <text className={`${styles.state} ${styles[`rows_${states.length}`]}`} x={12} y={rows[0]}>
+                {stateText}
+                {reason && <tspan className={styles.reasonPart}> · {cutReason(reason)}</tspan>}
+              </text>
+              {states.map((state, i) => {
+                const task = taskState(state);
+                return (
+                  <text
+                    key={i}
+                    data-task-line=""
+                    className={`${styles.taskLine} ${styles[`rows_${states.length}`]} ${styles[`line_${task.tone}`]}`}
+                    x={12}
+                    y={rows[i + 1]}
+                  >
+                    {task.label}
+                  </text>
+                );
+              })}
+              {moreTasks > 0 && (
+                <text className={`${styles.state} ${styles.rows_3}`} x={end} y={rows[3]} textAnchor="end">+{moreTasks} more</text>
+              )}
+            </>
+          )}
         </g>
       </a>
     </g>
@@ -78,10 +146,12 @@ const GraphEdge = memo(function GraphEdge({ path, done }: { path: string; done: 
   return <path d={path} className={`${styles.edge} ${done ? styles.edgeDone : styles.edgeOpen}`} />;
 });
 
-function GraphHeading({ heading: h, shown, marked, onToggle }: {
+function GraphHeading({ heading: h, shown, marked, hidden, onToggle }: {
   heading: PlacedHeading;
   shown: string | undefined;
   marked: boolean;
+  /** The task runs that a closed list hides. The trunk node shows those of a closed bundle. */
+  hidden: HiddenTasks | undefined;
   onToggle: (key: string) => void;
 }) {
   const count = h.bundle ? plural(h.count, "branch", "branches") : plural(h.count, "stage", "stages");
@@ -95,12 +165,13 @@ function GraphHeading({ heading: h, shown, marked, onToggle }: {
           className={styles.toggle}
           aria-expanded={h.open}
           aria-current={marked ? "true" : undefined}
-          aria-label={[`${h.bundle ? "Branches" : "Stages"} in ${h.parent.name}`, count, shown].filter(Boolean).join(", ")}
+          aria-label={[`${h.bundle ? "Branches" : "Stages"} in ${h.parent.name}`, count, shown, hidden?.text].filter(Boolean).join(", ")}
           title={[text, shown].filter(Boolean).join(": ")}
           onClick={() => onToggle(h.key)}
         >
           <ChevronDown size={13} aria-hidden="true" className={h.open ? styles.up : undefined} />
           <span className={styles.toggleText}>{shown ? `${text}: ${shown}` : text}</span>
+          {hidden && <HiddenTasksMark hidden={hidden} />}
         </button>
       </h3>
     </foreignObject>
@@ -111,8 +182,13 @@ function GraphHeading({ heading: h, shown, marked, onToggle }: {
  * PipelineGraph draws the stages of a run as one SVG at its native size. A wide
  * graph scrolls in its own box, and a move of the mark scrolls only that box.
  */
-export function PipelineGraph({ layout, marked, onSelect, onToggle }: {
+export function PipelineGraph({ layout, tasks, hidden, panelOf, marked, onSelect, onToggle }: {
   layout: PipelineLayout;
+  tasks: TaskGroups;
+  /** The task runs that each closed control hides, by the key of the control. */
+  hidden: ReadonlyMap<string, HiddenTasks>;
+  /** The id of the node whose detail panel is open. */
+  panelOf: string | undefined;
   marked: GraphMark | undefined;
   onSelect: (stageId: string) => void;
   onToggle: (key: string) => void;
@@ -166,7 +242,16 @@ export function PipelineGraph({ layout, marked, onSelect, onToggle }: {
           const isMarked = stage.id === markKey;
           const shown = isMarked ? marked?.shown : undefined;
           // A node states its own error, also when a nested stage repeats it.
-          const text = describeStage({ ...stage, reason: stage.error });
+          const marks = taskMarks(tasks.byStage.get(stage.id));
+          const headings = headingsOf.get(stage.id) ?? [];
+          const bundle = headings.find((h) => h.bundle);
+          const inside = bundle && hidden.get(bundle.key);
+          const text = [
+            describeStage({ ...stage, reason: stage.error }),
+            shown && `Stage in view: ${shown}`,
+            marks.text,
+            inside?.text,
+          ].filter(Boolean).join(". ");
           return [
             <GraphNode
               key={stage.id}
@@ -177,16 +262,22 @@ export function PipelineGraph({ layout, marked, onSelect, onToggle }: {
               code={stage.code}
               time={timeText(stage)}
               reason={stage.error ?? ""}
-              text={shown ? `${text}. Stage in view: ${shown}` : text}
+              text={text}
               marked={isMarked}
+              taskStates={marks.states}
+              moreTasks={marks.more}
+              hiddenTasks={inside?.count ?? 0}
+              hiddenWait={inside?.waits ?? false}
+              expanded={stage.id === panelOf}
             />,
-            ...(headingsOf.get(stage.id) ?? []).map((h) => (
+            ...headings.map((h) => (
               <GraphHeading
                 key={h.key}
                 heading={h}
                 // A closed bundle names the stage below its marked trunk node.
                 shown={h.key === markKey || (h.bundle && shown) ? marked?.shown : undefined}
                 marked={h.key === markKey}
+                hidden={h.bundle ? undefined : hidden.get(h.key)}
                 onToggle={onToggle}
               />
             )),
