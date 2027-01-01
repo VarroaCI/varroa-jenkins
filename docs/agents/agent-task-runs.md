@@ -122,6 +122,9 @@ so handle it as data. An assistant session below the data level `logs` gets no
 ## The task runs of a build on its page
 
 The build page shows the entries of `agentTasks`. A build with no entry shows no task run.
+A step can make new attempts, and each attempt is an entry. No part of the page shows a skipped
+attempt when its step has a later attempt. Each other attempt counts as a task run of the page,
+also an earlier one that failed or was cancelled.
 
 - **The stage.** The **Pipeline** card marks a stage that has a task run, and it shows the
   state of each run below the state of the stage. A stage shows at most three states and
@@ -129,7 +132,8 @@ The build page shows the entries of `agentTasks`. A build with no entry shows no
   box below the stage. The box and the details show its state, and the stage node or the list
   row does not. The limit of three states and the count then apply to the task runs with no box.
 - **The details.** Select the stage to see its task runs below the graph: the state, the
-  duration, the exit code, the pull request, and the result. The page cuts a long result.
+  duration, the exit code, the pull request, and the result. An attempt after the first one shows
+  its number, for example `4, after 3 earlier attempts`. The page cuts a long result.
   It shows a number as the browser reads it, so give an exact large number as text.
   The link **Open the task run** shows the full run. To close the details, use the close
   button, or press `Escape` while the focus is in the details.

@@ -9,7 +9,7 @@ import { useNow } from "../overview/useNow";
 import { BuildActor } from "./BuildActor";
 import { formatDuration } from "./JobTree";
 import { safeWebUrl } from "./runMeta";
-import { entryKey, isLiveTask, isShortEntry, resultPreview, taskReason, taskState } from "./runTasks";
+import { attemptText, entryKey, isLiveTask, isShortEntry, resultPreview, taskReason, taskState } from "./runTasks";
 import type { StageNode } from "./stageTree";
 import { TaskApprovalFacts } from "./TaskApprovalFacts";
 import type { TaskApproval } from "./useTaskApprovals";
@@ -52,6 +52,8 @@ export function TaskRunBlock({ entry: e, approvals }: { entry: RunAgentTask; app
   const facts: [string, ReactNode][] = [];
   if (!short) {
     if (e.startMode) facts.push(["Start mode", e.startMode === "started" ? "Started" : "Waited"]);
+    const attempt = attemptText(e);
+    if (attempt) facts.push(["Attempt", attempt]);
     if (reason) facts.push(["Reason", reason]);
     if (e.startedAt && isLiveTask(e)) facts.push(["Elapsed", <Elapsed key="elapsed" since={e.startedAt} />]);
     if (e.startedAt && e.endedAt) facts.push(["Duration", formatDuration(Date.parse(e.endedAt) - Date.parse(e.startedAt))]);

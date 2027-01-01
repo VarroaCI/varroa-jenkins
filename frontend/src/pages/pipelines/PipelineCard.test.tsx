@@ -284,6 +284,58 @@ describe("task nodes", () => {
     expect(link("Build").querySelector(".lucide-bot")).toBeNull();
   });
 
+  /** The entries of one step, whose last attempt has the given state. Each earlier attempt is skipped. */
+  const attempts = (count: number, last: Partial<RunAgentTask>) =>
+    Array.from({ length: count }, (_, i) =>
+      run("review", { attempt: i + 1, runId: `r${i + 1}`, ...(i + 1 < count ? { state: "skipped", skipReason: "concurrency" } : last) }));
+  const details = () => within(screen.getByRole("region", { name: "Agent tasks in Review" }));
+
+  it.each([900, 400])("The fourth attempt of a step runs (%i pixels)", (width) => {
+    stubFrameWidth(width);
+    renderTaskCard(STAGES, attempts(4, { state: "running" }));
+    expect(link("Review")).toHaveTextContent(/Running/);
+    expect(link("Review")).not.toHaveTextContent(/Skipped|more/);
+    expect(link("Review")).toHaveAccessibleName(/\. 1 agent task: review Running$/);
+    fireEvent.click(link("Review"));
+    expect(details().getAllByRole("article")).toHaveLength(1);
+    expect(details().getByText("Attempt").nextElementSibling).toHaveTextContent(/^4, after 3 earlier attempts$/);
+  });
+
+  it("The attempts of a step end", () => {
+    stubFrameWidth(900);
+    renderTaskCard(STAGES, attempts(10, { state: "skipped", skipReason: "concurrency" }));
+    expect(lines("Review")).toEqual(["Skipped"]);
+    fireEvent.click(link("Review"));
+    expect(details().getAllByRole("article")).toHaveLength(1);
+    expect(details().getByText("Attempt").nextElementSibling).toHaveTextContent(/^10, after 9 earlier attempts$/);
+  });
+
+  it.each([["failed", "Failed"], ["cancelled", "Cancelled"]] as const)("an earlier attempt that is %s still shows", (state, label) => {
+    stubFrameWidth(900);
+    renderTaskCard(STAGES, [run("review", { state, runId: "r1" }), run("review", { attempt: 2, runId: "r2" })]);
+    expect(lines("Review")).toEqual([label, "Running"]);
+    fireEvent.click(link("Review"));
+    expect(details().getAllByRole("article")).toHaveLength(2);
+    expect(details().getByText("Attempt").nextElementSibling).toHaveTextContent(/^2, after 1 earlier attempt$/);
+  });
+
+  it("a first attempt shows no attempt number", () => {
+    stubFrameWidth(900);
+    renderTaskCard(STAGES, attempts(1, { state: "running" }));
+    fireEvent.click(link("Review"));
+    expect(details().queryByText("Attempt")).toBeNull();
+  });
+
+  it("a new attempt moves the focus from the earlier attempt to the node", () => {
+    stubFrameWidth(900);
+    const { update } = renderTaskCard(STAGES, attempts(1, { state: "skipped", skipReason: "concurrency" }));
+    fireEvent.click(link("Review"));
+    details().getByRole("link", { name: "Open the task run" }).focus();
+    update({ agentTasks: attempts(2, { state: "pending", runId: undefined }) });
+    expect(details().getAllByRole("article")).toHaveLength(1);
+    expect(link("Review")).toHaveFocus();
+  });
+
   it("positionsDoNotMove", () => {
     stubFrameWidth(900);
     const nested = [

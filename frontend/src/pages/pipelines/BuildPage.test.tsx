@@ -3214,6 +3214,17 @@ describe("controls", () => {
     await waitFor(() => expect(mockCancelRun).toHaveBeenCalledTimes(1));
   });
 
+  it("a step whose fourth attempt waits counts as one task run", async () => {
+    const skipped = [1, 2, 3].map((attempt) => createRunTask({ attempt, state: "skipped", skipReason: "concurrency", runId: `r${attempt}` }));
+    approvalsBy({ [TASK_RUN_ID]: [createTaskApproval()] });
+    await show([...skipped, waitingTask({ attempt: 4 })], RUNNING, "Cancel");
+    expect(dialog()).toHaveAccessibleDescription("1 waited task run is cancelled.");
+    fireEvent.click(within(dialog()!).getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(within(taskBar()!).getAllByRole("listitem")).toHaveLength(1));
+    expect(pill()).toBe("Waiting for approval");
+    expect(stageNode("Review")).toHaveAccessibleName(/\. 1 agent task: dependency-update Waiting for approval$/);
+  });
+
   it("an open confirmation shows the text of the present record", async () => {
     tenantStreamReady("open");
     await show([createRunTask()], RUNNING, "Cancel");
