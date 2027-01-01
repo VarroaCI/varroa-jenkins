@@ -4,7 +4,19 @@ import { plural } from "../../lib/plural";
 import type { RunAgentTask, RunStage } from "../../types";
 import { formatDuration } from "./JobTree";
 import { NARROW_FRAME_PX } from "./pipelineLayout";
-import { groupTasks, hiddenTasks, stateList, taskMarks, taskState, type HiddenTasks, type TaskGroups } from "./runTasks";
+import {
+  entryKey,
+  groupTasks,
+  hangingTasks,
+  hiddenTasks,
+  stateList,
+  taskMarks,
+  taskState,
+  taskStateText,
+  type HiddenTasks,
+  type TaskGroups,
+  type TaskMarks,
+} from "./runTasks";
 import type { StageStatus, StageTone } from "./stageStatus";
 import { describeStage, timeText } from "./stageText";
 import {
@@ -21,6 +33,7 @@ import styles from "./StageFrame.module.css";
 
 const INDENT = 16;
 const NO_TASKS: readonly RunAgentTask[] = [];
+const NO_HANGING: ReadonlyMap<string, readonly RunAgentTask[]> = new Map();
 
 export interface StageFrameProps {
   /** The stage list of the run record. */
@@ -49,6 +62,8 @@ interface Stages {
   reveal: string | null;
   /** The task runs of each stage. */
   tasks: TaskGroups;
+  /** The task runs that hang below their stage. Empty until the build ends. */
+  hanging: ReadonlyMap<string, readonly RunAgentTask[]>;
 }
 
 const StagesContext = createContext<Stages | null>(null);
@@ -84,7 +99,11 @@ export function StageFrame({ stages, frames, version, terminal, current, reveal 
   }, []);
 
   const tasks = useMemo(() => groupTasks(agentTasks, tree.owner), [agentTasks, tree]);
-  const value = useMemo(() => ({ tree, marked, narrow, reveal, tasks }), [tree, marked, narrow, reveal, tasks]);
+  const hanging = useMemo(() => (terminal ? hangingTasks(tasks) : NO_HANGING), [terminal, tasks]);
+  const value = useMemo(
+    () => ({ tree, marked, narrow, reveal, tasks, hanging }),
+    [tree, marked, narrow, reveal, tasks, hanging],
+  );
   return (
     <StagesContext value={value}>
       <div ref={columnRef} className={styles.column}>{children}</div>
@@ -106,20 +125,41 @@ function StageMark({ status }: { status: StageStatus }) {
 }
 
 /** The task mark and the state lines of one stage. The name of the control holds them as text. */
-function TaskStates({ states, more }: { states: string; more: number }) {
+function TaskStates({ hasTask, states, more }: Omit<TaskMarks, "text">) {
   const shown = stateList(states);
-  if (shown.length === 0) return null;
+  if (!hasTask) return null;
   return (
     <span className={styles.tasks} aria-hidden="true">
       <Bot size={14} />
-      <span className={styles.taskStates}>
-        {shown.map((state, i) => {
-          const { label, tone } = taskState(state);
-          return <span key={i} className={styles[`tone_${tone}`]}>{label}</span>;
-        })}
-        {more > 0 && <span>+{more} more</span>}
-      </span>
+      {shown.length > 0 && (
+        <span className={styles.taskStates}>
+          {shown.map((state, i) => {
+            const { label, tone } = taskState(state);
+            return <span key={i} className={styles[`tone_${tone}`]}>{label}</span>;
+          })}
+          {more > 0 && <span>+{more} more</span>}
+        </span>
+      )}
     </span>
+  );
+}
+
+/** The started task runs of one stage of an ended build. The name of the row holds them as text. */
+function HangingTasks({ entries, depth = 0, onSelect }: {
+  entries: readonly RunAgentTask[] | undefined;
+  depth?: number;
+  onSelect: () => void;
+}) {
+  if (!entries) return null;
+  return (
+    <div className={styles.hanging} style={{ marginLeft: 21 + depth * INDENT }} aria-hidden="true" onClick={onSelect}>
+      {entries.map((e) => (
+        <div key={entryKey(e)} className={`${styles.hang} ${styles[`tone_${taskState(e.state).tone}`]}`} data-hang="">
+          <span className={styles.hangTask}>{e.task}</span>
+          <span>{taskStateText(e)}</span>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -184,9 +224,10 @@ function Track({ axis, span, tone, depth = 0 }: {
  * StageList shows one row for each stage. A run with one stage shows one header
  * row and no list.
  */
-export const StageList = memo(function StageList({ tree, tasks, current, reveal = null, panelOf, panel, onPanelHidden, onSelect }: {
+export const StageList = memo(function StageList({ tree, tasks, hanging = NO_HANGING, current, reveal = null, panelOf, panel, onPanelHidden, onSelect }: {
   tree: StageTree;
   tasks: TaskGroups;
+  hanging?: ReadonlyMap<string, readonly RunAgentTask[]>;
   current: StageNode | undefined;
   /** A stage whose closed group opens one time. */
   reveal?: string | null;
@@ -253,7 +294,7 @@ export const StageList = memo(function StageList({ tree, tasks, current, reveal 
 
   const single = tree.flat.length === 1 ? tree.flat[0].node : undefined;
   if (single) {
-    const marks = taskMarks(tasks.byStage.get(single.id));
+    const marks = taskMarks(tasks.byStage.get(single.id), hanging.get(single.id));
     return (
       <>
         <button
@@ -261,14 +302,15 @@ export const StageList = memo(function StageList({ tree, tasks, current, reveal 
           className={styles.header}
           data-key={single.id}
           aria-current={single === current ? "true" : undefined}
-          aria-expanded={marks.states && onPanelHidden ? panelOf === single : undefined}
+          aria-expanded={marks.hasTask && onPanelHidden ? panelOf === single : undefined}
           aria-label={nameOf(single, marks.text)}
           onClick={() => onSelect(single.id)}
         >
-          <StageSummary node={single} count={<TaskStates states={marks.states} more={marks.more} />} />
+          <StageSummary node={single} count={<TaskStates hasTask={marks.hasTask} states={marks.states} more={marks.more} />} />
         </button>
         <Reason node={single} />
         {panelOf === single && <div className={`${styles.list} ${styles.withPanel}`}>{panel}</div>}
+        <HangingTasks entries={hanging.get(single.id)} onSelect={() => onSelect(single.id)} />
       </>
     );
   }
@@ -313,7 +355,7 @@ export const StageList = memo(function StageList({ tree, tasks, current, reveal 
           );
         }
         const { node, depth } = item.flat;
-        const marks = taskMarks(tasks.byStage.get(node.id));
+        const marks = taskMarks(tasks.byStage.get(node.id), hanging.get(node.id));
         return (
           <li key={node.id}>
             <a
@@ -322,7 +364,7 @@ export const StageList = memo(function StageList({ tree, tasks, current, reveal 
               data-key={node.id}
               style={{ paddingLeft: 12 + depth * INDENT }}
               aria-current={node.id === currentId ? "true" : undefined}
-              aria-expanded={marks.states && onPanelHidden ? node === panelOf : undefined}
+              aria-expanded={marks.hasTask && onPanelHidden ? node === panelOf : undefined}
               aria-label={nameOf(node, marks.text)}
               title={node.reason ? `${node.name}: ${node.reason}` : node.name}
               onClick={(e) => {
@@ -339,10 +381,11 @@ export const StageList = memo(function StageList({ tree, tasks, current, reveal 
                   {node.reason && `: ${node.reason}`}
                 </span>
               )}
-              <TaskStates states={marks.states} more={marks.more} />
+              <TaskStates hasTask={marks.hasTask} states={marks.states} more={marks.more} />
               {axis && <Track axis={axis} span={timeSpan([node])} tone={node.status.tone} depth={depth} />}
             </a>
             {node === panelOf && panel}
+            <HangingTasks entries={hanging.get(node.id)} depth={depth} onSelect={() => onSelect(node.id)} />
           </li>
         );
       })}

@@ -1,12 +1,23 @@
+import fs from "fs";
+import path from "path";
 import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { createRunTask } from "../../test/agentTaskFactories";
+import { createRunTask, createShortRunTask } from "../../test/agentTaskFactories";
+import { stubFrameWidth } from "../../test/frameWidth";
+import { renderTaskCard, taskStage } from "../../test/taskCard";
 import type { RunAgentTask, RunStage } from "../../types";
 import { PipelineGraph } from "./PipelineGraph";
-import { layoutPipeline, NODE_WIDTH, type GraphMark } from "./pipelineLayout";
+import { layoutPipeline, NODE_HEIGHT, NODE_WIDTH, type GraphMark } from "./pipelineLayout";
 import { groupTasks } from "./runTasks";
+import frameStyles from "./StageFrame.module.css";
 import { buildStageTree } from "./stageTree";
+
+/** The declarations of the rule with this selector in a style sheet of this folder. */
+const rule = (sheet: string, selector: string) => {
+  const css = fs.readFileSync(path.join(__dirname, `${sheet}.module.css`), "utf-8");
+  return css.split(`\n${selector} {`)[1]?.split("}")[0];
+};
 
 // The body of GraphNode renders the icon of its status. A Profiler in the icon
 // therefore counts the renders of the nodes. A Profiler around a memo node also
@@ -50,6 +61,7 @@ const graph = (stages: RunStage[], marked?: GraphMark, agentTasks: RunAgentTask[
   <PipelineGraph
     layout={layoutPipeline(buildStageTree(stages), new Set())}
     tasks={groupTasks(agentTasks, buildStageTree(stages).owner)}
+    hanging={new Map()}
     hidden={new Map()}
     panelOf={undefined}
     marked={marked}
@@ -191,5 +203,135 @@ describe("log and mark", () => {
       width.mockRestore();
       windowScroll.mockRestore();
     }
+  });
+});
+
+describe("started task runs", () => {
+  const STAGES = [taskStage("1", "Build"), taskStage("2", "Review"), taskStage("3", "Ship")];
+  const started = (stepId: string, over: Partial<RunAgentTask> = {}) =>
+    createRunTask({ stepId, task: stepId, startMode: "started", waited: false, ...over });
+  const hangs = () => Array.from(document.querySelectorAll<HTMLElement | SVGElement>("nav [data-hang]"));
+  /** The visible text of each task run that hangs. The title of the graph form is a tooltip. */
+  const texts = () =>
+    hangs().map((h) => Array.from(h.querySelectorAll("[class*=hangTask], [class*=hangTask] + *")).map((t) => t.textContent));
+  const stageLink = (name: string) => screen.getByRole("link", { name: new RegExp(`^${name}: `) });
+  /** The state lines in the node or in the row of a stage. The title of a node is a tooltip. */
+  const lines = (name: string) =>
+    Array.from(stageLink(name).querySelectorAll("[data-task-line], [class*=taskStates] > span")).map((l) => l.textContent);
+  const taskMark = (name: string) => stageLink(name).querySelector(".lucide-bot");
+
+  describe.each([900, 400])("in a frame of %i pixels", (width) => {
+    beforeEach(() => stubFrameWidth(width));
+
+    it("A task run outlives its build", () => {
+      renderTaskCard(STAGES, [started("notes")]);
+      expect(texts()).toEqual([["notes", "Running"]]);
+      expect(stageLink("Review")).not.toContainElement(hangs()[0]);
+      // The dashed line is a path in the graph, and the border of a pseudo-element in the list.
+      if (width === 900) {
+        const [line, box] = ["path[class*=hangLine]", "rect[class*=hangBox]"].map((s) => hangs()[0].querySelector(s)!);
+        const nodeTop = Number(/ ([\d.]+)\)$/.exec(stageLink("Review").parentElement!.getAttribute("transform")!)![1]);
+        const [from, to] = /^M[\d.]+ ([\d.]+)V([\d.]+)$/.exec(line.getAttribute("d")!)!.slice(1).map(Number);
+        expect(from).toBe(nodeTop + NODE_HEIGHT);
+        // The stroke of the box is inside its edge by one pixel.
+        expect(to).toBe(Number(box.getAttribute("y")) - 1);
+        expect(to).toBeGreaterThan(from);
+        expect(rule("PipelineGraph", ".hangLine,\n.hangBox")).toMatch(/stroke-dasharray: \d/);
+      } else {
+        expect(hangs()[0]).toHaveClass(frameStyles.hang);
+        expect(rule("StageFrame", ".hang::before")).toMatch(/content: "";[^]*border: [\d.]+px dashed currentColor;/);
+      }
+      // The stage keeps its passed mark and its task mark. Only the box shows the state.
+      expect(stageLink("Review").querySelector(".lucide-check")).not.toBeNull();
+      expect(taskMark("Review")).not.toBeNull();
+      expect(stageLink("Review")).toHaveAttribute("aria-expanded", "false");
+      expect(lines("Review")).toEqual([]);
+      expect(stageLink("Review")).toHaveAccessibleName(/^Review: Passed, 1s\. 1 agent task: notes Running$/);
+    });
+
+    it("The late task run ends", () => {
+      const { update } = renderTaskCard(STAGES, [started("notes")]);
+      update({ agentTasks: [started("notes", { state: "completed" })] });
+      expect(texts()).toEqual([["notes", "Completed"]]);
+      expect(lines("Review")).toEqual([]);
+    });
+
+    it("A waited task run does not hang", () => {
+      renderTaskCard(STAGES, [createRunTask(), createShortRunTask({ stepId: "short" })]);
+      expect(hangs()).toEqual([]);
+      expect(lines("Review")).toEqual(["Running", "Running"]);
+    });
+
+    it("the other task runs of the stage keep their state lines", () => {
+      renderTaskCard(STAGES, [
+        started("late", { state: "waiting_approval" }),
+        ...["a", "b", "c", "d"].map((stepId) => createRunTask({ stepId, state: "completed" })),
+      ]);
+      expect(texts()).toEqual([["late", "Waiting for approval"]]);
+      expect(lines("Review").filter((l) => l !== "+1 more")).toEqual(["Completed", "Completed", "Completed"]);
+      expect(stageLink("Review")).toHaveTextContent("+1 more");
+      expect(stageLink("Review")).toHaveAccessibleName(/5 agent tasks: late Waiting for approval, /);
+    });
+
+    it("A joined task run keeps its start mode", () => {
+      renderTaskCard(STAGES, [started("notes", { waited: true })]);
+      expect(texts()).toEqual([["notes", "Running"]]);
+    });
+
+    it("a task run hangs only after the build ends", () => {
+      const { update } = renderTaskCard(STAGES, [started("notes")], { terminal: false });
+      expect(hangs()).toEqual([]);
+      expect(lines("Review")).toEqual(["Running"]);
+      update({ terminal: true });
+      expect(hangs()).toHaveLength(1);
+      expect(lines("Review")).toEqual([]);
+    });
+
+    it("a click on a task run that hangs selects its stage", () => {
+      const { onSelect } = renderTaskCard(STAGES, [started("notes")]);
+      fireEvent.click(hangs()[0].querySelector("[class*=hangTask]")!);
+      expect(onSelect.mock.calls).toEqual([["2"]]);
+      expect(screen.getByRole("region", { name: "Agent tasks in Review" })).toBeInTheDocument();
+    });
+  });
+
+  it("the drawing gets higher, and no node and no connector moves", () => {
+    stubFrameWidth(900);
+    const branches = [
+      ...STAGES,
+      taskStage("4", "Unit", { parentId: "2", nodeType: "parallel" }),
+      taskStage("5", "Lint", { parentId: "2", nodeType: "parallel" }),
+    ];
+    const { update } = renderTaskCard(branches, undefined);
+    const places = () => [
+      ...nodes().map((n) => n.parentElement!.getAttribute("transform")),
+      ...Array.from(document.querySelectorAll('nav svg path[class*="edge"]')).map((e) => e.getAttribute("d")),
+    ];
+    const height = () => Number(document.querySelector("nav svg[viewBox^='0 0 '][class*=graph]")!.getAttribute("height"));
+    const before = places();
+    const low = height();
+    update({ agentTasks: [started("a", { stageId: "4" }), started("b", { stageId: "5" })] });
+    expect(places()).toEqual(before);
+    expect(height()).toBeGreaterThan(low);
+    // The task run of the lowest branch is next to its node. The other one names its stage.
+    expect(texts()).toEqual([["b", "Running"], ["a", "Running · Unit"]]);
+  });
+
+  it("the panel of a row stays directly below the row, and the task run hangs after it", () => {
+    stubFrameWidth(400);
+    renderTaskCard(STAGES, [started("notes")]);
+    fireEvent.click(stageLink("Review"));
+    const panel = screen.getByRole("region", { name: "Agent tasks in Review" });
+    expect(stageLink("Review").nextElementSibling).toBe(panel);
+    expect(panel.nextElementSibling).toContainElement(hangs()[0] as HTMLElement);
+  });
+
+  it("the header row of a run with one stage holds its task run", () => {
+    stubFrameWidth(400);
+    renderTaskCard([taskStage("2", "Review")], [started("notes", { state: "failed", errorCode: "exit_nonzero" })]);
+    expect(texts()).toEqual([["notes", "Failed: The command failed."]]);
+    const header = screen.getByRole("button", { name: /^Review: .*notes Failed/ });
+    expect(header.querySelector(".lucide-bot")).not.toBeNull();
+    expect(header).not.toHaveTextContent("Failed");
   });
 });

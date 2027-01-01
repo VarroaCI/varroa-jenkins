@@ -65,6 +65,61 @@
   font-weight: 600;
 }
 
+/* A task run that the build did not wait for hangs on a dashed line below its row. */
+.hanging {
+  padding: 2px 14px 10px 0;
+  cursor: pointer;
+}
+
+.hang {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  margin-left: 20px;
+  padding: 6px 10px;
+  border: 1.5px dashed currentColor;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.hang + .hang {
+  margin-top: 8px;
+}
+
+/* The line goes down from the row, into each box, and on to the next box. */
+.hang::before {
+  content: "";
+  position: absolute;
+  top: -10px;
+  bottom: 50%;
+  left: -20px;
+  width: 18px;
+  border: 1.5px dashed currentColor;
+  border-width: 0 0 1.5px 1.5px;
+}
+
+.hang:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  bottom: 0;
+  left: -20px;
+  border-left: 1.5px dashed currentColor;
+}
+
+.hangTask {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.hang.tone_ok { background: var(--ok-soft); }
+.hang.tone_bad { background: var(--bad-soft); }
+.hang.tone_warn { background: var(--warn-soft); }
+.hang.tone_idle { background: var(--idle-soft); }
+.hang.tone_info { background: var(--info-soft); }
+
 .hiddenTasks {
   display: inline-flex;
   align-items: center;

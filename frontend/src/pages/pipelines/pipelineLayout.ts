@@ -18,6 +18,13 @@ const ROW_GAP = 14;
 const HEADING_GAP = 6;
 const INDENT = 16;
 
+/** The box of a task run that hangs below its node. It has the width of a node. */
+export const HANG_HEIGHT = 42;
+const HANG_DROP = 18;
+const HANG_GAP = 8;
+/** The dashed line is this far from the left edge of the box. */
+const HANG_INSET = 14;
+
 const BUNDLE = "bundle:";
 const LIST = "list:";
 
@@ -25,6 +32,8 @@ export interface PlacedNode {
   stage: StageNode;
   x: number;
   y: number;
+  /** The left edge of the column: a trunk stage with its list, or a stack of branches. */
+  column: number;
 }
 
 /** The disclosure control of a nested list, or of a bundle in the trunk form. */
@@ -39,6 +48,7 @@ export interface PlacedHeading {
   open: boolean;
   x: number;
   y: number;
+  column: number;
 }
 
 export interface PlacedEdge {
@@ -80,8 +90,8 @@ export function layoutPipeline(tree: StageTree, open: ReadonlySet<string>): Pipe
   const links: { from: PlacedNode; to: PlacedNode; bend: number }[] = [];
 
   /** Places a node, its headings, and its open list. Answers the edges of that block. */
-  const place = (stage: StageNode, x: number, y: number, trunk: boolean) => {
-    const node: PlacedNode = { stage, x, y };
+  const place = (stage: StageNode, x: number, y: number, trunk: boolean, column = x) => {
+    const node: PlacedNode = { stage, x, y, column };
     nodes.push(node);
     let bottom = y + NODE_HEIGHT;
     let right = x + NODE_WIDTH;
@@ -89,7 +99,7 @@ export function layoutPipeline(tree: StageTree, open: ReadonlySet<string>): Pipe
       const key = prefix + stage.id;
       const isOpen = open.has(key);
       headings.push({
-        key, parent: stage, bundle: prefix === BUNDLE, count, open: isOpen, x, y: bottom + HEADING_GAP,
+        key, parent: stage, bundle: prefix === BUNDLE, count, open: isOpen, x, y: bottom + HEADING_GAP, column,
       });
       bottom += HEADING_GAP + HEADING_HEIGHT;
       return isOpen;
@@ -99,7 +109,7 @@ export function layoutPipeline(tree: StageTree, open: ReadonlySet<string>): Pipe
     const bundleOpen = branches.length > 0 && (!trunkOnly || heading(BUNDLE, branches.length));
     if (nested.length > 0 && heading(LIST, flattenStages(nested).length)) {
       for (const child of nested) {
-        const block = place(child, x + INDENT, bottom + ROW_GAP, false);
+        const block = place(child, x + INDENT, bottom + ROW_GAP, false, column);
         bottom = block.bottom;
         right = Math.max(right, block.right);
       }
@@ -166,6 +176,55 @@ export function layoutPipeline(tree: StageTree, open: ReadonlySet<string>): Pipe
     height: nodes.length > 0 ? bottom + shift + PAD : 0,
     trunkOnly,
   };
+}
+
+/** A task run that hangs below the node of its stage. */
+export interface PlacedHang {
+  stage: StageNode;
+  /** The position of the task run in the list of its stage. */
+  index: number;
+  x: number;
+  y: number;
+  /** The dashed line to the box. */
+  path: string;
+  /** True when another element is between the node and the box. The box then names its stage. */
+  apart: boolean;
+}
+
+/**
+ * Places the task runs that hang, below the column of their node. No node moves:
+ * only the drawing gets higher. counts holds the number of task runs by stage id.
+ */
+export function layoutHanging(
+  { nodes, headings, height }: PipelineLayout,
+  counts: ReadonlyMap<string, number>,
+): { hangs: PlacedHang[]; height: number } {
+  const hangs: PlacedHang[] = [];
+  if (counts.size === 0) return { hangs, height };
+  const bottoms = new Map<number, number>();
+  const extend = (column: number, bottom: number) => bottoms.set(column, Math.max(bottom, bottoms.get(column) ?? 0));
+  for (const n of nodes) extend(n.column, n.y + NODE_HEIGHT);
+  for (const h of headings) extend(h.column, h.y + HEADING_HEIGHT);
+
+  const holders = nodes.filter((n) => counts.has(n.stage.id));
+  const isLast = (n: PlacedNode) => n.y + NODE_HEIGHT === bottoms.get(n.column);
+  // The last node of a column comes first, so its line is straight.
+  const last = new Set(holders.filter(isLast));
+  for (const node of [...last, ...holders.filter((n) => !last.has(n))]) {
+    const { stage, column } = node;
+    const apart = !last.has(node);
+    const x = apart ? column : node.x;
+    // The connectors are beside the column, so each line stays below it. A line that does not
+    // start at its node starts below a gap, because the element above it is not its stage.
+    let from = bottoms.get(column)! + (apart ? HANG_GAP : 0);
+    for (let index = 0; index < counts.get(stage.id)!; index++) {
+      const y = from + (index === 0 ? HANG_DROP : HANG_GAP);
+      hangs.push({ stage, index, x, y, path: `M${x + HANG_INSET} ${from}V${y}`, apart });
+      from = y + HANG_HEIGHT;
+      bottoms.set(column, from);
+    }
+  }
+  return { hangs, height: Math.max(height, ...hangs.map((h) => h.y + HANG_HEIGHT + PAD)) };
 }
 
 /** One bundle or nested list around a stage. */

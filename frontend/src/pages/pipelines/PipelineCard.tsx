@@ -40,7 +40,7 @@ export function PipelineCard({ onSelect, skipTo, approvals = NO_APPROVALS, ref }
   approvals?: readonly TaskApproval[];
   ref?: Ref<PipelineCardHandle>;
 }) {
-  const { tree, marked, narrow, reveal, tasks } = useStages();
+  const { tree, marked, narrow, reveal, tasks, hanging } = useStages();
   const [listChosen, setListChosen] = useState(false);
   const [open, setOpen] = useState(NONE);
   // The marked stage that a control held when a person closed it, by the key of
@@ -210,6 +210,7 @@ export function PipelineCard({ onSelect, skipTo, approvals = NO_APPROVALS, ref }
           <StageList
             tree={tree}
             tasks={tasks}
+            hanging={hanging}
             current={marked}
             reveal={reveal}
             panelOf={panelOf}
@@ -222,6 +223,7 @@ export function PipelineCard({ onSelect, skipTo, approvals = NO_APPROVALS, ref }
             <PipelineGraph
               layout={layout}
               tasks={tasks}
+              hanging={hanging}
               hidden={hidden}
               panelOf={panelOf?.id}
               marked={markOf(enclosures, open, marked)}

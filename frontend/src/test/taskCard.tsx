@@ -24,14 +24,14 @@ export const taskStage = (stageId: string, name: string, over: Partial<RunStage>
 export function renderTaskCard(
   stages: RunStage[],
   agentTasks: RunAgentTask[] | undefined,
-  { current = null, approvals = [] }: { current?: string | null; approvals?: TaskApproval[] } = {},
+  { current = null, approvals = [], terminal = true }: { current?: string | null; approvals?: TaskApproval[]; terminal?: boolean } = {},
 ) {
   const onSelect = vi.fn();
   const card = createRef<PipelineCardHandle>();
-  let props = { stages, agentTasks, current };
+  let props = { stages, agentTasks, current, terminal };
   const tree = () => (
     <MemoryRouter>
-      <StageFrame frames={NO_FRAMES} version={0} terminal {...props}>
+      <StageFrame frames={NO_FRAMES} version={0} {...props}>
         <PipelineCard ref={card} onSelect={onSelect} skipTo="after" approvals={approvals} />
         <p id="after" tabIndex={-1}>after the card</p>
       </StageFrame>

@@ -294,3 +294,27 @@ func TestRunAgentTasksReadFails(t *testing.T) {
 
 // entryKeys returns the sorted keys of an entry.
 func entryKeys(entry map[string]any) []string { return slices.Sorted(maps.Keys(entry)) }
+
+// TestJoinedEntry proves that a join changes waited alone. The start mode stays, and the
+// entry has the same keys as the entry of a waited start.
+func TestJoinedEntry(t *testing.T) {
+	t.Run("A joined task run keeps both facts", func(t *testing.T) {
+		plain := newLinkedFixture(t, linkedRow("team-a", nil))
+		want := entryKeys(plain.only(t, plain.reader))
+		f := newLinkedFixture(t, linkedRow("team-a", func(r *recordstore.RunAgentTask) { r.StartMode = "started" }))
+		got := f.only(t, f.reader)
+		if got["startMode"] != "started" || got["waited"] != true {
+			t.Errorf("startMode, waited = %v, %v, want started, true", got["startMode"], got["waited"])
+		}
+		if keys := entryKeys(got); !slices.Equal(keys, want) {
+			t.Errorf("keys = %v, want %v with no join record", keys, want)
+		}
+	})
+
+	t.Run("a started task run with no join", func(t *testing.T) {
+		f := newLinkedFixture(t, linkedRow("team-a", func(r *recordstore.RunAgentTask) { r.StartMode, r.Waited = "started", false }))
+		if got := f.only(t, f.reader); got["startMode"] != "started" || got["waited"] != false {
+			t.Errorf("startMode, waited = %v, %v, want started, false", got["startMode"], got["waited"])
+		}
+	})
+}

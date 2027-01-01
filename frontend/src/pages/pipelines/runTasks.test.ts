@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createRunTask, createShortRunTask } from "../../test/agentTaskFactories";
+import type { RunAgentTask } from "../../types";
 import { buildStageTree } from "./stageTree";
-import { groupTasks, isLiveTask, isShortEntry, liveTaskCounts, resultPreview, stateList, taskMarks, taskName, taskState, taskStateText, waitsForPerson } from "./runTasks";
+import { groupTasks, isLiveTask, isShortEntry, liveTaskCounts, resultPreview, stateList, stillRunning, taskMarks, taskName, taskState, taskStateText, waitsForPerson } from "./runTasks";
 
 /** Stage 3 is a parallel branch that holds the stage 4 of the same name, so the tree draws the two as one node. */
 const stages = buildStageTree([
@@ -44,7 +45,7 @@ describe("the text of an entry", () => {
       more: 2,
       text: "5 agent tasks: a Running, b Running, c Running, d Running, e Running",
     });
-    expect(taskMarks(undefined)).toEqual({ states: "", more: 0, text: "" });
+    expect(taskMarks(undefined)).toEqual({ hasTask: false, states: "", more: 0, text: "" });
   });
 
   it("keeps an unknown state whole, and takes no inherited name for a label", () => {
@@ -71,6 +72,13 @@ describe("live entries", () => {
     expect(liveTaskCounts(entries)).toEqual({ waited: 1, started: 1, unknown: 1 });
     expect(entries.map(isLiveTask)).toEqual([true, true, false, true]);
     expect(entries.map(isShortEntry)).toEqual([false, false, false, true]);
+  });
+
+  it("counts the started task runs that have not ended, by the start mode", () => {
+    const started = (state: RunAgentTask["state"], over: Partial<RunAgentTask> = {}) =>
+      task("a", { startMode: "started", waited: false, state, ...over });
+    expect(stillRunning([started("running"), started("waiting_approval"), started("running", { waited: true })])).toBe(3);
+    expect(stillRunning([started("completed"), started("cancelled"), task("b"), createShortRunTask()])).toBe(0);
   });
 
   it("waits for a person only with a waited entry", () => {

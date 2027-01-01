@@ -1,8 +1,11 @@
-import { memo, useLayoutEffect, useRef } from "react";
+import { memo, useLayoutEffect, useMemo, useRef } from "react";
 import { Bot, ChevronDown, Hand } from "lucide-react";
 import { plural } from "../../lib/plural";
+import type { RunAgentTask } from "../../types";
 import {
+  HANG_HEIGHT,
   HEADING_HEIGHT,
+  layoutHanging,
   NODE_HEIGHT,
   NODE_WIDTH,
   RING,
@@ -10,7 +13,7 @@ import {
   type PipelineLayout,
   type PlacedHeading,
 } from "./pipelineLayout";
-import { stateList, taskMarks, taskState, type HiddenTasks, type TaskGroups } from "./runTasks";
+import { entryKey, stateList, taskMarks, taskState, taskStateText, type HiddenTasks, type TaskGroups } from "./runTasks";
 import { HiddenTasksMark } from "./StageFrame";
 import { describeStageStatus } from "./stageStatus";
 import { cutName, cutReason, describeStage, timeText } from "./stageText";
@@ -40,7 +43,8 @@ interface GraphNodeProps {
   /** The accessible name and the title. It holds each fact with no cut text. */
   text: string;
   marked: boolean;
-  /** The states of the first task runs, as TaskMarks.states. Empty for a stage with no task run. */
+  hasTask: boolean;
+  /** The states of the first task runs, as TaskMarks.states. Empty for a stage with no state line. */
   taskStates: string;
   moreTasks: number;
   /** The count of the task runs that a closed bundle hides. */
@@ -51,7 +55,7 @@ interface GraphNodeProps {
 }
 
 const GraphNode = memo(function GraphNode(props: GraphNodeProps) {
-  const { id, x, y, name, code, time, reason, text, marked, taskStates, moreTasks, hiddenTasks, hiddenWait, expanded } = props;
+  const { id, x, y, name, code, time, reason, text, marked, hasTask, taskStates, moreTasks, hiddenTasks, hiddenWait, expanded } = props;
   const { icon: Icon, label, tone, running, notRun } = describeStageStatus(code);
   const states = stateList(taskStates);
   const rows = TASK_ROWS[states.length];
@@ -62,7 +66,7 @@ const GraphNode = memo(function GraphNode(props: GraphNodeProps) {
   // The count of the hidden task runs takes the end of the name row, and the task mark is before it.
   const countText = hiddenTasks > 0 ? String(hiddenTasks) : "";
   const countWidth = countText ? MARK_WIDTH + 7 * countText.length + (hiddenWait ? MARK_WIDTH : 0) + 4 : 0;
-  const markWidth = states.length > 0 ? MARK_WIDTH + 2 : 0;
+  const markWidth = hasTask ? MARK_WIDTH + 2 : 0;
   const end = NODE_WIDTH - 10;
   return (
     <g transform={`translate(${x} ${y})`}>
@@ -72,7 +76,7 @@ const GraphNode = memo(function GraphNode(props: GraphNodeProps) {
         className={`${styles.node} ${notRun ? styles.notRun : ""}`}
         aria-label={text}
         aria-current={marked ? "true" : undefined}
-        aria-expanded={states.length > 0 ? expanded : undefined}
+        aria-expanded={hasTask ? expanded : undefined}
       >
         <title>{text}</title>
         {running && (
@@ -95,7 +99,7 @@ const GraphNode = memo(function GraphNode(props: GraphNodeProps) {
         <foreignObject x={TEXT_X} y={iconY - 10} width={end - TEXT_X - markWidth - countWidth} height={20}>
           <div className={styles.name}>{cutName(name)}</div>
         </foreignObject>
-        {states.length > 0 && (
+        {hasTask && (
           <Bot className={styles.taskMark} x={end - countWidth - 14} y={iconY - 7} size={14} aria-hidden="true" data-mark="task" />
         )}
         {countText && (
@@ -146,6 +150,33 @@ const GraphEdge = memo(function GraphEdge({ path, done }: { path: string; done: 
   return <path d={path} className={`${styles.edge} ${done ? styles.edgeDone : styles.edgeOpen}`} />;
 });
 
+/** A started task run of an ended build. The name of its node holds the same facts as text. */
+const GraphHang = memo(function GraphHang({ id, x, y, path, task, state, stage, title }: {
+  id: string;
+  x: number;
+  y: number;
+  path: string;
+  task: string;
+  state: string;
+  /** The name of the stage, when another element is between the node and the box. */
+  stage: string;
+  title: string;
+}) {
+  const { label, tone } = taskState(state);
+  return (
+    <g className={`${styles.hang} ${styles[`tone_${tone}`]}`} data-hang={id} aria-hidden="true">
+      <title>{title}</title>
+      <path className={styles.hangLine} d={path} />
+      <rect className={styles.hangBox} x={x + 1} y={y + 1} width={NODE_WIDTH - 2} height={HANG_HEIGHT - 2} rx={9} />
+      <Bot className={styles.taskMark} fill="none" x={x + 11} y={y + 6} size={14} />
+      <foreignObject x={x + 31} y={y + 3} width={NODE_WIDTH - 41} height={HANG_HEIGHT - 6}>
+        <div className={styles.hangTask}>{task}</div>
+        <div className={styles.hangState}>{stage ? `${label} · ${stage}` : label}</div>
+      </foreignObject>
+    </g>
+  );
+});
+
 function GraphHeading({ heading: h, shown, marked, hidden, onToggle }: {
   heading: PlacedHeading;
   shown: string | undefined;
@@ -182,9 +213,11 @@ function GraphHeading({ heading: h, shown, marked, hidden, onToggle }: {
  * PipelineGraph draws the stages of a run as one SVG at its native size. A wide
  * graph scrolls in its own box, and a move of the mark scrolls only that box.
  */
-export function PipelineGraph({ layout, tasks, hidden, panelOf, marked, onSelect, onToggle }: {
+export function PipelineGraph({ layout, tasks, hanging, hidden, panelOf, marked, onSelect, onToggle }: {
   layout: PipelineLayout;
   tasks: TaskGroups;
+  /** The task runs that hang below their node, by the id of the node. */
+  hanging: ReadonlyMap<string, readonly RunAgentTask[]>;
   /** The task runs that each closed control hides, by the key of the control. */
   hidden: ReadonlyMap<string, HiddenTasks>;
   /** The id of the node whose detail panel is open. */
@@ -210,6 +243,11 @@ export function PipelineGraph({ layout, tasks, hidden, panelOf, marked, onSelect
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [markKey]);
 
+  const { hangs, height } = useMemo(
+    () => layoutHanging(layout, new Map([...hanging].map(([id, entries]) => [id, entries.length]))),
+    [layout, hanging],
+  );
+
   const headingsOf = new Map<string, PlacedHeading[]>();
   for (const h of layout.headings) {
     headingsOf.set(h.parent.id, [...(headingsOf.get(h.parent.id) ?? []), h]);
@@ -220,11 +258,12 @@ export function PipelineGraph({ layout, tasks, hidden, panelOf, marked, onSelect
       <svg
         className={styles.graph}
         width={layout.width}
-        height={layout.height}
-        viewBox={`0 0 ${layout.width} ${layout.height}`}
+        height={height}
+        viewBox={`0 0 ${layout.width} ${height}`}
         onClick={(e) => {
           // One handler for all nodes, so a node has no function prop.
-          const id = (e.target as Element).closest<SVGAElement>("a[data-key]")?.dataset.key;
+          const at = (e.target as Element).closest<SVGElement>("a[data-key], [data-hang]")?.dataset;
+          const id = at?.key ?? at?.hang;
           if (id === undefined) return;
           e.preventDefault();
           onSelect(id);
@@ -242,7 +281,7 @@ export function PipelineGraph({ layout, tasks, hidden, panelOf, marked, onSelect
           const isMarked = stage.id === markKey;
           const shown = isMarked ? marked?.shown : undefined;
           // A node states its own error, also when a nested stage repeats it.
-          const marks = taskMarks(tasks.byStage.get(stage.id));
+          const marks = taskMarks(tasks.byStage.get(stage.id), hanging.get(stage.id));
           const headings = headingsOf.get(stage.id) ?? [];
           const bundle = headings.find((h) => h.bundle);
           const inside = bundle && hidden.get(bundle.key);
@@ -264,6 +303,7 @@ export function PipelineGraph({ layout, tasks, hidden, panelOf, marked, onSelect
               reason={stage.error ?? ""}
               text={text}
               marked={isMarked}
+              hasTask={marks.hasTask}
               taskStates={marks.states}
               moreTasks={marks.more}
               hiddenTasks={inside?.count ?? 0}
@@ -282,6 +322,22 @@ export function PipelineGraph({ layout, tasks, hidden, panelOf, marked, onSelect
               />
             )),
           ];
+        })}
+        {hangs.map(({ stage, index, x, y, path, apart }) => {
+          const entry = hanging.get(stage.id)![index];
+          return (
+            <GraphHang
+              key={`${stage.id}/${entryKey(entry)}`}
+              id={stage.id}
+              x={x}
+              y={y}
+              path={path}
+              task={entry.task}
+              state={entry.state}
+              stage={apart ? stage.name : ""}
+              title={`${entry.task}: ${taskStateText(entry)}`}
+            />
+          );
         })}
       </svg>
     </div>

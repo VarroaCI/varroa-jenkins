@@ -80,6 +80,9 @@ export function taskReason(e: RunAgentTask): string {
 /** isShortEntry answers true for an entry of a reader who may not read the task run. */
 export const isShortEntry = (e: RunAgentTask) => e.runId === undefined;
 
+/** The start mode never changes, also after a join. A short entry holds none. */
+const isStarted = (e: RunAgentTask) => e.startMode === "started";
+
 /** isLiveTask answers true for a task run that has not ended. */
 export const isLiveTask = (e: RunAgentTask) => e.state === "running" || waits(e);
 
@@ -93,14 +96,25 @@ export function liveTaskCounts(entries: readonly RunAgentTask[]): { waited: numb
   };
 }
 
+/** hangingTasks gives the task runs that hang below their stage in an ended build. waited does not decide this. */
+export function hangingTasks(tasks: TaskGroups): ReadonlyMap<string, readonly RunAgentTask[]> {
+  const started = [...tasks.byStage].map(([id, entries]) => [id, entries.filter(isStarted)] as const);
+  return new Map(started.filter(([, entries]) => entries.length > 0));
+}
+
+/** stillRunning counts the started task runs of an ended build that have not ended. */
+export const stillRunning = (entries: readonly RunAgentTask[]) => entries.filter((e) => isStarted(e) && isLiveTask(e)).length;
+
 /** waitsForPerson answers true while the build waits for an approval of a task run. */
 export const waitsForPerson = (entries: readonly RunAgentTask[]) => entries.some((e) => waits(e) && e.waited === true);
 
 /** The task marks of a stage, as primitive values for a memo component. */
 export interface TaskMarks {
-  /** The states of the first entries, as the JSON of a list. Empty for no entry. stateList reads it. */
+  /** True for a stage with a task run, also when no state line shows. */
+  hasTask: boolean;
+  /** The states of the first entries, as the JSON of a list. Empty for no state line. stateList reads it. */
   states: string;
-  /** The count of the entries with no state line. */
+  /** The count of the entries past the last state line. An entry that hangs does not count. */
   more: number;
   /** The accessible text of all entries. */
   text: string;
@@ -109,14 +123,16 @@ export interface TaskMarks {
 /** stateList reads TaskMarks.states. */
 export const stateList = (states: string): string[] => (states === "" ? [] : (JSON.parse(states) as string[]));
 
-const NO_MARKS: TaskMarks = { states: "", more: 0, text: "" };
+const NO_MARKS: TaskMarks = { hasTask: false, states: "", more: 0, text: "" };
 
-/** taskMarks gives the state lines of a stage. */
-export function taskMarks(entries: readonly RunAgentTask[] | undefined): TaskMarks {
+/** taskMarks gives the state lines of a stage. An entry of hanging has its own box, so it has no line. The text names it. */
+export function taskMarks(entries: readonly RunAgentTask[] | undefined, hanging: readonly RunAgentTask[] = []): TaskMarks {
   if (!entries?.length) return NO_MARKS;
+  const lines = entries.filter((e) => !hanging.includes(e));
   return {
-    states: JSON.stringify(entries.slice(0, TASK_LINES).map((e) => e.state)),
-    more: Math.max(0, entries.length - TASK_LINES),
+    hasTask: true,
+    states: lines.length === 0 ? "" : JSON.stringify(lines.slice(0, TASK_LINES).map((e) => e.state)),
+    more: Math.max(0, lines.length - TASK_LINES),
     text: `${plural(entries.length, "agent task", "agent tasks")}: ${entries.map((e) => `${e.task} ${taskStateText(e).replace(/\.$/, "")}`).join(", ")}`,
   };
 }

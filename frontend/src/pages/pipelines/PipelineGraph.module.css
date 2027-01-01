@@ -105,6 +105,36 @@
   font-weight: 700;
 }
 
+/* A task run that the build did not wait for. The dashes set it apart from a stage. */
+.hang {
+  cursor: pointer;
+}
+
+.hangLine,
+.hangBox {
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+}
+
+.hangLine {
+  fill: none;
+}
+
+.hangTask,
+.hangState {
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hangTask {
+  color: var(--text);
+  font-weight: 600;
+}
+
 /* The icon takes the text colour of its tone, and the disc takes the soft fill. */
 .tone_ok { color: var(--ok-text); fill: var(--ok-soft); }
 .tone_bad { color: var(--bad-text); fill: var(--bad-soft); }
