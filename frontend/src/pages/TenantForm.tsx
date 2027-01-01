@@ -53,6 +53,13 @@ function exportValues(exp: ExportFormEntry): { names: string[]; callers: string[
   return { names: names.filter((n) => n !== ""), callers: exp.callers.filter((c) => c !== "") };
 }
 
+const DEFAULT_ROLE = "developer";
+
+/** The option value of a bundle. It holds the namespace, so two bundles with one name stay apart. */
+function bundleValue(namespace: string | undefined, name: string): string {
+  return `${namespace || ""}::${name}`;
+}
+
 interface FormData {
   name: string;
   displayName: string;
@@ -94,7 +101,7 @@ function emptyForm(): FormData {
     members: [""],
     subjects: [{ kind: "Group" as const, name: "" }],
     namespaces: [""],
-    roleRef: "developer",
+    roleRef: DEFAULT_ROLE,
     provisionNamespaces: false,
     pipelinesEnabled: false,
     pipelinesProfile: "",
@@ -124,7 +131,7 @@ function formFromTenant(tenant: TenantEntry): FormData {
     members: tenant.members && tenant.members.length > 0 ? tenant.members : [""],
     subjects: tenant.subjects && tenant.subjects.length > 0 ? tenant.subjects : [{ kind: "Group", name: "" }],
     namespaces: tenant.namespaces.length > 0 ? tenant.namespaces : [""],
-    roleRef: tenant.roleRef || "developer",
+    roleRef: tenant.roleRef || DEFAULT_ROLE,
     provisionNamespaces: tenant.provisionNamespaces || false,
     pipelinesEnabled: !!tenant.pipelines,
     pipelinesProfile: tenant.pipelines?.profile || "",
@@ -398,10 +405,25 @@ export default function TenantForm() {
     });
   };
 
-  // Selecting a bundle records its namespace explicitly: the <option> value
-  // packs namespace and name together so two bundles that share a name
-  // across namespaces never collide, and the split writes both form fields.
-  const bundleOptionValue = (b: ComposedBundle) => `${b.metadata.namespace || ""}::${b.metadata.name}`;
+  // The list holds the bundles of the selected cluster only. The stored reference and the selected
+  // one stay in the options, because a select with no option for its value shows "No bundle".
+  const selectedBundle = form.pipelinesBundleName
+    ? bundleValue(form.pipelinesBundleNamespace, form.pipelinesBundleName)
+    : "";
+  const storedRef = tenant?.pipelines?.composedBundleRef;
+  const bundleOptions = [
+    ...new Set([
+      ...bundles.map((b) => bundleValue(b.metadata.namespace, b.metadata.name)),
+      storedRef?.name ? bundleValue(storedRef.namespace, storedRef.name) : "",
+      selectedBundle,
+    ]),
+  ].filter(Boolean);
+
+  // The list goes with its cluster, so no bundle of the earlier cluster is an option during the next read.
+  const onBundleClusterChange = (cluster: string) => {
+    setBundleCluster(cluster);
+    setBundles([]);
+  };
 
   const onBundleChange = (value: string) => {
     if (!value) {
@@ -485,7 +507,8 @@ export default function TenantForm() {
         members: form.members.filter((m) => m.trim()),
         subjects: form.subjects.filter((s) => s.name.trim()),
         namespaces: form.namespaces.filter((n) => n.trim()),
-        roleRef: form.roleRef || undefined,
+        // The form shows the default role for a tenant with no roleRef, and a save adds none.
+        roleRef: isEdit && !tenant?.roleRef && form.roleRef === DEFAULT_ROLE ? undefined : form.roleRef || undefined,
         provisionNamespaces: form.provisionNamespaces,
         pipelines: form.pipelinesEnabled
           ? {
@@ -791,7 +814,7 @@ export default function TenantForm() {
             <div className={styles.field}>
               <label>Pipelines bundle</label>
               <div className={styles.bundlePicker}>
-                <select value={bundleCluster} onChange={(e) => setBundleCluster(e.target.value)}>
+                <select value={bundleCluster} onChange={(e) => onBundleClusterChange(e.target.value)}>
                   <option value="">Select a cluster</option>
                   {(clusters ?? []).map((c) => (
                     <option key={c.name} value={c.name}>
@@ -800,14 +823,14 @@ export default function TenantForm() {
                   ))}
                 </select>
                 <select
-                  value={form.pipelinesBundleName ? `${form.pipelinesBundleNamespace}::${form.pipelinesBundleName}` : ""}
+                  value={selectedBundle}
                   onChange={(e) => onBundleChange(e.target.value)}
-                  disabled={!bundleCluster}
+                  disabled={!bundleCluster && bundleOptions.length === 0}
                 >
                   <option value="">No bundle</option>
-                  {bundles.map((b) => (
-                    <option key={bundleOptionValue(b)} value={bundleOptionValue(b)}>
-                      {b.metadata.namespace}/{b.metadata.name}
+                  {bundleOptions.map((value) => (
+                    <option key={value} value={value}>
+                      {value.replace(/^::/, "").replace("::", "/")}
                     </option>
                   ))}
                 </select>

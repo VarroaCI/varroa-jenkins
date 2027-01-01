@@ -247,6 +247,180 @@ describe("TenantForm", () => {
     });
   });
 
+  describe("a tenant with a stored bundle", () => {
+    const tenant = {
+      name: "alpha",
+      metadata: { resourceVersion: "7" },
+      namespaces: ["alpha-ns"],
+      pipelines: {
+        profile: "lts",
+        agentNamespace: "alpha-ns",
+        composedBundleRef: { name: "pipelines", namespace: "alpha-ns" },
+      },
+    };
+    const clusterSelect = () => screen.getByText("Select a cluster").closest("select")!;
+    const bundleSelect = () => screen.getByText("No bundle").closest("select")!;
+    const shownBundle = () => bundleSelect().selectedOptions[0].textContent;
+    const savedPipelines = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(screen.getByText("Update"));
+      await waitFor(() => expect(mockUpdateTenant).toHaveBeenCalled());
+      return mockUpdateTenant.mock.calls[0][1].pipelines;
+    };
+
+    beforeEach(() => {
+      mockParams = { name: "alpha" };
+      mockGetTenant.mockResolvedValue(tenant);
+    });
+
+    it("shows the stored bundle with no cluster selected and keeps it on save", async () => {
+      const user = userEvent.setup();
+      render(<TenantForm />);
+      await screen.findByText("Update");
+
+      expect(clusterSelect()).toHaveValue("");
+      expect(shownBundle()).toBe("alpha-ns/pipelines");
+      expect(mockListComposedBundles).not.toHaveBeenCalled();
+      expect((await savedPipelines(user)).composedBundleRef).toEqual({ name: "pipelines", namespace: "alpha-ns" });
+    });
+
+    it("removes the bundle with no cluster selected", async () => {
+      const user = userEvent.setup();
+      render(<TenantForm />);
+      await screen.findByText("Update");
+
+      await user.selectOptions(bundleSelect(), "No bundle");
+      expect(shownBundle()).toBe("No bundle");
+      expect(screen.getByText("alpha-ns/pipelines")).toBeInTheDocument();
+      expect((await savedPipelines(user)).composedBundleRef).toBeUndefined();
+    });
+
+    it("keeps the stored bundle shown when the list of the cluster does not hold it", async () => {
+      const user = userEvent.setup();
+      render(<TenantForm />);
+      await screen.findByText("Update");
+
+      await user.selectOptions(clusterSelect(), "core");
+      await screen.findByText("team-alpha/starter");
+      expect(shownBundle()).toBe("alpha-ns/pipelines");
+
+      await user.selectOptions(bundleSelect(), "team-alpha/starter");
+      expect((await savedPipelines(user)).composedBundleRef).toEqual({ name: "starter", namespace: "team-alpha" });
+    });
+
+    it("offers no bundle of the earlier cluster while the list of the next cluster loads", async () => {
+      mockUseClustersData.data = [
+        { name: "core", core: true },
+        { name: "member-b", core: false },
+      ];
+      try {
+        const other = { ...bundleList.items[0], metadata: { name: "other", namespace: "alpha-ns" } };
+        mockListComposedBundles.mockImplementation((cluster: string) =>
+          cluster === "core" ? Promise.resolve({ items: [...bundleList.items, other] }) : new Promise(() => {}),
+        );
+        const user = userEvent.setup();
+        render(<TenantForm />);
+        await screen.findByText("Update");
+
+        await user.selectOptions(clusterSelect(), "core");
+        await screen.findByText("team-alpha/starter");
+        await user.selectOptions(bundleSelect(), "alpha-ns/other");
+        await user.selectOptions(clusterSelect(), "member-b");
+
+        expect(mockListComposedBundles).toHaveBeenLastCalledWith("member-b");
+        expect([...bundleSelect().options].map((o) => o.textContent)).toEqual([
+          "No bundle",
+          "alpha-ns/pipelines",
+          "alpha-ns/other",
+        ]);
+        expect(shownBundle()).toBe("alpha-ns/other");
+      } finally {
+        mockUseClustersData.data = [{ name: "core", core: true }];
+      }
+    });
+
+    it("shows the bare name of a stored bundle with no namespace", async () => {
+      mockGetTenant.mockResolvedValue({
+        ...tenant,
+        pipelines: { ...tenant.pipelines, composedBundleRef: { name: "pipelines" } },
+      });
+      render(<TenantForm />);
+      await screen.findByText("Update");
+
+      expect(shownBundle()).toBe("pipelines");
+    });
+
+    it("shows the stored bundle once when the list of the cluster holds it", async () => {
+      mockListComposedBundles.mockResolvedValue({
+        items: [...bundleList.items, { ...bundleList.items[0], metadata: { name: "pipelines", namespace: "alpha-ns" } }],
+      });
+      const user = userEvent.setup();
+      render(<TenantForm />);
+      await screen.findByText("Update");
+
+      await user.selectOptions(clusterSelect(), "core");
+      await screen.findByText("team-alpha/starter");
+      expect(screen.getAllByText("alpha-ns/pipelines")).toHaveLength(1);
+      expect(shownBundle()).toBe("alpha-ns/pipelines");
+    });
+  });
+
+  it("keeps a new bundle shown after a change of the cluster", async () => {
+    const user = userEvent.setup();
+    render(<TenantForm />);
+    await user.click(screen.getByLabelText(/Pipelines tenant/));
+    const clusterSelect = screen.getByText("Select a cluster").closest("select")!;
+    const bundleSelect = screen.getByText("No bundle").closest("select")!;
+    expect(bundleSelect).toBeDisabled();
+
+    await user.selectOptions(clusterSelect, "core");
+    await screen.findByText("team-alpha/starter");
+    await user.selectOptions(bundleSelect, "team-alpha/starter");
+    await user.selectOptions(clusterSelect, "");
+
+    expect(bundleSelect.selectedOptions[0].textContent).toBe("team-alpha/starter");
+  });
+
+  it("sends no roleRef for a tenant that has none", async () => {
+    const user = userEvent.setup();
+    mockParams = { name: "payments" };
+    mockGetTenant.mockResolvedValue({ name: "payments", metadata: { resourceVersion: "7" }, namespaces: ["ns1"] });
+    render(<TenantForm />);
+
+    await user.click(await screen.findByText("Update"));
+    await waitFor(() => expect(mockUpdateTenant).toHaveBeenCalled());
+    expect(mockUpdateTenant.mock.calls[0][1].roleRef).toBeUndefined();
+  });
+
+  it("sends the role that the person selects for a tenant that has none", async () => {
+    const user = userEvent.setup();
+    mockListRoles.mockResolvedValue({ items: [{ metadata: { name: "developer" } }, { metadata: { name: "viewer" } }] });
+    mockParams = { name: "payments" };
+    mockGetTenant.mockResolvedValue({ name: "payments", metadata: { resourceVersion: "7" }, namespaces: ["ns1"] });
+    render(<TenantForm />);
+
+    await screen.findByText("Update");
+    await user.selectOptions((await screen.findByText("viewer")).closest("select")!, "viewer");
+    await user.click(screen.getByText("Update"));
+    await waitFor(() => expect(mockUpdateTenant).toHaveBeenCalled());
+    expect(mockUpdateTenant.mock.calls[0][1].roleRef).toBe("viewer");
+  });
+
+  it("keeps a stored developer role on save", async () => {
+    const user = userEvent.setup();
+    mockParams = { name: "payments" };
+    mockGetTenant.mockResolvedValue({
+      name: "payments",
+      metadata: { resourceVersion: "7" },
+      namespaces: ["ns1"],
+      roleRef: "developer",
+    });
+    render(<TenantForm />);
+
+    await user.click(await screen.findByText("Update"));
+    await waitFor(() => expect(mockUpdateTenant).toHaveBeenCalled());
+    expect(mockUpdateTenant.mock.calls[0][1].roleRef).toBe("developer");
+  });
+
   it("emits the seven pipelines ledger and rehydration settings when changed", async () => {
     const user = userEvent.setup();
     render(<TenantForm />);
