@@ -12,8 +12,10 @@ import (
 // restoreRepo is the repository URL that the restore tests store on each run.
 const restoreRepo = "https://git.example.org/acme/app"
 
-// restoreClock is a fixed start for the run times of the restore tests.
-var restoreClock = time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
+// restoreClock is the start for the run times of the restore tests. An activity
+// row carries such a time, so it follows the present time and not a fixed
+// month: a test database has partitions only around the present month.
+var restoreClock = time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 
 // buildNumberOf reads the build number that the ledger granted runID.
 func (r *backstopTestRig) buildNumberOf(t *testing.T, runID uuid.UUID) int64 {

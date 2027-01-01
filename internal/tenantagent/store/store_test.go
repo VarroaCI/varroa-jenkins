@@ -149,6 +149,11 @@ func TestLastSession_ReadsOnlyTheSessionsOfTheObject(t *testing.T) {
 	}
 }
 
+// runClock is the time of the newest run in the lookup tests. It follows the
+// present time and not a fixed month: a test database has partitions of
+// varroa.runs only around the present month.
+var runClock = time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+
 // insertRun stores one run row for the lookup tests. source is the source branch
 // of the change request in the start event, and "" leaves it out.
 func insertRun(t *testing.T, pool *pgxpool.Pool, cluster, tenant, job string, build int64, branch, source string, at time.Time) string {
@@ -172,9 +177,8 @@ func insertRun(t *testing.T, pool *pgxpool.Pool, cluster, tenant, job string, bu
 func TestRunOfBuildReadsItsCluster(t *testing.T) {
 	pool := freshPool(t)
 	ctx := context.Background()
-	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	core := insertRun(t, pool, "core", "edge", "edge/build", 7, "", "", at)
-	member := insertRun(t, pool, "member-b", "edge", "edge/build", 7, "", "", at)
+	core := insertRun(t, pool, "core", "edge", "edge/build", 7, "", "", runClock)
+	member := insertRun(t, pool, "member-b", "edge", "edge/build", 7, "", "", runClock)
 	if _, err := pool.Exec(ctx, `UPDATE varroa.runs SET scm_revision = CASE WHEN cluster = 'core' THEN 'head-core' ELSE 'head-member' END WHERE build_number = 7`); err != nil {
 		t.Fatal(err)
 	}
@@ -188,15 +192,14 @@ func TestRunOfBuildReadsItsCluster(t *testing.T) {
 }
 
 func TestJobBranch(t *testing.T) {
-	base := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	const job = "edge/build"
-	// row is one run of the job. age is the number of hours before base.
+	// row is one run of the job. age is the number of hours before runClock.
 	type row struct {
 		build          int64
 		branch, source string
 		age            int
 	}
-	// silent returns n runs that hold no branch, the newest one hour before base.
+	// silent returns n runs that hold no branch, the newest one hour before runClock.
 	silent := func(n int) []row {
 		out := make([]row, 0, n)
 		for i := range n {
@@ -222,7 +225,7 @@ func TestJobBranch(t *testing.T) {
 			pool := freshPool(t)
 			ctx := context.Background()
 			for _, r := range tc.runs {
-				insertRun(t, pool, "core", "edge", job, r.build, r.branch, r.source, base.Add(-time.Duration(r.age)*time.Hour))
+				insertRun(t, pool, "core", "edge", job, r.build, r.branch, r.source, runClock.Add(-time.Duration(r.age)*time.Hour))
 			}
 			got, err := New(pool, nil).JobBranch(ctx, "core", "edge", job)
 			if err != nil || got != tc.want {
