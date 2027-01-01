@@ -56,8 +56,8 @@ import { StageBar, StageFrame } from "./StageFrame";
 import { PipelineCard, type PipelineCardHandle } from "./PipelineCard";
 import { ApprovalBar } from "./ApprovalBar";
 import { TaskControlConfirm } from "./TaskControlConfirm";
-import { decideTaskApproval, isTaskRunKey } from "./agentTaskRuns";
-import { isLiveTask, taskName, waitsForPerson } from "./runTasks";
+import { decideTaskApproval, isTaskRunKey, RUN_REFRESH_MS } from "./agentTaskRuns";
+import { isLiveTask, stillRunning, taskName, waitsForPerson } from "./runTasks";
 import { showsApproval, useReadTaskApprovals, useTaskApprovals, type TaskApproval } from "./useTaskApprovals";
 import {
   permalinkLine,
@@ -112,6 +112,8 @@ type RunPageStatus =
 // The tenant run stream frames that change the run record.
 const RUN_STREAM_EVENTS = ["run", "stage", "lock", "input", "wait", "task"];
 const POLL_MS = 3000;
+// The page reads its pending approvals at the same interval.
+const LATE_TASKS_POLL_MS = 3 * RUN_REFRESH_MS;
 const REQUESTED_TIMEOUT_MS = 60_000;
 const COLD_LOAD_TIMEOUT_MS = 30_000;
 
@@ -178,6 +180,9 @@ function describeCommandRefusal(r: RunCommandRefusal): string {
  * for 30 seconds and then settles on "not found". A record that exists
  * polls every 3 seconds only while the stream is not open and the record is
  * not final. A record that the page had and that is gone stops the poll.
+ *
+ * An open stream can lose a frame. Nothing repairs that loss on the page of an
+ * ended build, so a slow poll runs there while a started task run still runs.
  *
  * At most one read is in flight. A trigger that arrives during a read starts one
  * more read after it. The shown state thus comes from a read that started after
@@ -280,6 +285,14 @@ function useRunRecord(runId: string | undefined, requested: boolean, streamOpen:
     };
   }, [runId, requested, refetch]);
 
+  // The interval above covers a stream that is not open.
+  const slowPoll = streamOpen && status !== "gone" && run !== null && lateTaskCount(run) > 0;
+  useEffect(() => {
+    if (!slowPoll) return;
+    const interval = setInterval(() => void refetch(), LATE_TASKS_POLL_MS);
+    return () => clearInterval(interval);
+  }, [slowPoll, refetch]);
+
   return { run, status, refetch };
 }
 
@@ -327,6 +340,11 @@ function isTerminal(run: RunDetail): boolean {
 /** isFinal is true for a record that no longer changes. A task run can outlive its build. */
 function isFinal(run: RunDetail): boolean {
   return isTerminal(run) && !run.agentTasks?.some(isLiveTask);
+}
+
+/** lateTaskCount counts the started task runs that an ended build left and that still run. */
+function lateTaskCount(run: RunDetail): number {
+  return isTerminal(run) ? stillRunning(run.agentTasks ?? NO_TASKS) : 0;
 }
 
 function isPaletteOpen(): boolean {
@@ -866,6 +884,8 @@ export default function BuildPage() {
   }
 
   const desc = describeRunState(run);
+  // A started task run can outlive its build. It never changes the result of the build.
+  const lateTasks = lateTaskCount(run);
   const interrupted = runGlyph({ status: run.status, result: run.result }) === "interrupted";
   // The page names the reason only when nothing else explains the button: an
   // unfinished run and a run with a retry have their own signs.
@@ -903,6 +923,9 @@ export default function BuildPage() {
             {jobLeaf} · {cancelledBeforeStart ? "Build cancelled before it started" : `Build #${run.buildNumber ?? "?"}`}
           </h1>
           <span className={`${styles.statusPill} ${styles[`tone_${desc.tone}`]}`}>{desc.label}</span>
+          {lateTasks > 0 && (
+            <span className={styles.lateTasks}>{plural(lateTasks, "task run still runs", "task runs still run")}</span>
+          )}
           <nav aria-label="Build navigation" className={styles.buildNav}>
             <Button
               variant="ghost"

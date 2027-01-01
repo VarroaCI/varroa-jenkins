@@ -6,9 +6,9 @@ result. The wait uses no executor or agent pod.
 ## Before you start
 
 - The administrator enables agent tasks (`agentTasks.enabled`) and the record store.
-- The job runs on a cell of the core cluster.
+- The job runs on a core cluster cell.
 - The task is in the Tenant of the job, or its Tenant
-  [exports it](cross-tenant-pipelines.md#export-an-agent-task) to the Tenant of the job.
+  [exports it](cross-tenant-pipelines.md#export-an-agent-task) to that Tenant.
 - The task has a trigger of the type `pipeline`. Its `jobs` list holds the path of the job
   below the folder of its own Tenant. An empty list permits each job of that Tenant.
 - The durability level of the job is `MAX_SURVIVABILITY`, the default of Jenkins.
@@ -36,7 +36,7 @@ script { echo varroa.agentTask(task: 'review').state }
 | Argument | Default | Rule |
 |---|---|---|
 | `task` | none | Required. The name of a task of the Tenant, or `<tenant>/<task>` for an exported task. |
-| `inputs` | empty | At most 16 keys and 4096 bytes, with no NUL character. A value is text, a number, or a boolean. The task gets text. |
+| `inputs` | empty | At most 16 keys and 4096 bytes, with no NUL in a name or value. A value is text, a number, or a boolean. The task gets text. |
 | `wait` | `true` | The step waits for the end. With `false`, it [continues after the start](#continue-while-the-task-runs). |
 | `propagate` | `true` | A task run that does not complete [fails the step](#know-the-end-states). |
 
@@ -70,7 +70,8 @@ def review = varroa.agentTask(task: 'review', wait: false)
 echo "Verdict: ${review.join().result?.verdict}"
 ```
 
-- A started task run outlives its build, also after an abort, unless a join takes effect.
+- A started task run outlives its build, also after an abort, unless a join takes effect. The ended
+  build page shows it below its stage or in **Tasks outside a stage**, and counts the live ones.
 - An abort or a `timeout` in `join()` cancels the task run only after the join took effect.
 - `join()` has no `propagate` argument. It fails when the task run does not complete. A script can wrap
   it in `catchError`.
@@ -80,18 +81,18 @@ echo "Verdict: ${review.join().result?.verdict}"
 
 | Field | Value |
 |---|---|
-| `runId` | The id of the task run. |
-| `task`, `tenant` | The name of the task and its Tenant. |
-| `state` | The state of the task run. |
+| `runId` | The task run id. |
+| `task`, `tenant` | The task name and its Tenant. |
+| `state` | The task run state. |
 | `exitCode` | The exit code of the command, or null. |
 | `skipReason`, `errorCode` | The cause of a skip or a failure, or null. |
 | `result` | The content of `result.json`, or null. |
 | `resultOmitted` | `too_large` or `too_deep` when `result` is absent, or null. |
 | `pullRequestUrl` | The pull request of the task run, or null. |
-| `url` | The page of the task run, or empty. |
-| `startedAt`, `endedAt` | The times of the task run, as text, or null. |
+| `url` | The task run page, or empty. |
+| `startedAt`, `endedAt` | The task run times, as text, or null. |
 
-`refresh()` returns a new handle with the present values. A handle survives a restart of Jenkins.
+`refresh()` returns a new handle with the present values. A handle survives a Jenkins restart.
 
 ## Know the end states
 
@@ -107,10 +108,10 @@ and for `join()`:
 With `wait: false`, the step also returns the handle of an ended task run. Only `skipped` follows
 `propagate`.
 
-A refused start fails the step for both values of `propagate`. An approval can take hours, so set
-a `timeout`.
+A refused start fails the step for both values of `propagate`. A person approves, which can
+take hours. Set a `timeout`.
 
-An abort or a `timeout` cancels a task run that the build waits for. After a restart of Jenkins, the
+An abort or a `timeout` cancels a task run that the build waits for. After a Jenkins restart, the
 wait continues, also on another cell.
 
 ## Watch the task run
@@ -118,7 +119,7 @@ wait continues, also on another cell.
 On the [build page](../agents/agent-task-runs.md#the-task-runs-of-a-build-on-its-page), the stage of
 the step shows the live state of its task runs. With read access to a task run, select
 the stage for the exit code, the result, and **Open the task run**. For an approval, a bar shows
-**Approve** and **Deny** to a person with write permission on the Tenant of the task. When the page
+**Approve** and **Deny** to a person with write permission on the task Tenant. When the page
 shows a live task run, **Cancel** asks first and requests the cancel of the waited task runs.
 
 ## Write a result
@@ -200,14 +201,14 @@ parallel updates
 | Agent tasks are off | Ask the administrator to set `agentTasks.enabled`. |
 | No run id | Start the job through Varroa on a cell. |
 | Durability | Set it to `MAX_SURVIVABILITY`. |
-| `state-dropped` | The build read a value of the secrets engine. Start the task earlier, or in another build. |
+| `state-dropped` | The build read a secrets engine value. Start the task earlier, or in another build. |
 | `state-cap` | Make the build state smaller. |
 | `foreign-run` | Another cell owns the build. Read it there. |
 | `TASK_NOT_AVAILABLE` | Check the name, the state, and the `jobs` list of the task. Ask the owner of a task in another Tenant for an export. |
 | `FORK` | Start the task from a branch of the repository, not of a fork. |
 | `BUILD_CLASS_UNKNOWN` | Varroa cannot prove the [source of the build](#the-source-of-the-build). |
-| `FOLLOW_UP_NOT_ALLOWED` | Add the cause `pipeline` to the follow-ups of the task, or use another branch. |
-| `NOT_CORE` | Move the Tenant to a cell of the core cluster. |
+| `FOLLOW_UP_NOT_ALLOWED` | Add the cause `pipeline` to the task follow-ups, or use another branch. |
+| `NOT_CORE` | Move the Tenant to a core cluster cell. |
 | `CAPPED` | The build has 200 attempts, or the task run has 16 joins. Use a new build. |
 | `NOT_READY` for two minutes | The record store did not get the build state that a start needs. A slow save or checkpoint on the cell uses the same time. Start the build again. |
 

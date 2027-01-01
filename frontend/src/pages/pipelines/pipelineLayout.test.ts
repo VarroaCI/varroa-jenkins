@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { RunStage } from "../../types";
 import {
   enclosuresOf,
+  HANG_HEIGHT,
+  HEADING_HEIGHT,
+  layoutHanging,
   layoutPipeline,
   markOf,
   NODE_HEIGHT,
@@ -162,6 +165,94 @@ describe("layout", () => {
 
   it("answers an empty drawing for a run with no stage", () => {
     expect(lay([])).toMatchObject({ nodes: [], edges: [], headings: [], width: 0, height: 0 });
+  });
+});
+
+describe("the place of a task run that hangs", () => {
+  const box = (s: { x: number; y: number }, h: number) => ({ left: s.x, right: s.x + NODE_WIDTH, top: s.y, bottom: s.y + h });
+
+  type Point = [x: number, y: number];
+  /** The points of a path with the commands M, H, V, and C. A curve gives 100 points. */
+  const pointsOf = (path: string): Point[] => {
+    const points: Point[] = [];
+    for (const [, command, rest] of path.matchAll(/([A-Z])([^A-Z]*)/g)) {
+      const n = rest.trim().split(" ").map(Number);
+      const [x, y] = points[points.length - 1] ?? [0, 0];
+      if (command === "M") points.push([n[0], n[1]]);
+      else if (command === "H") points.push([n[0], y]);
+      else if (command === "V") points.push([x, n[0]]);
+      else if (command === "C") {
+        const at = (t: number, a: number, b: number, c: number, d: number) =>
+          (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t ** 2 * c + t ** 3 * d;
+        for (let i = 1; i <= 100; i++) points.push([at(i / 100, x, n[0], n[2], n[4]), at(i / 100, y, n[1], n[3], n[5])]);
+      } else throw new Error(`unknown path command ${command}`);
+    }
+    return points;
+  };
+  /** True when two paths have a common point. */
+  const meet = (a: Point[], b: Point[]) => {
+    const side = (p: Point, q: Point, r: Point) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+    return a.slice(1).some((a2, i) =>
+      b.slice(1).some((b2, j) => side(a[i], a2, b[j]) !== side(a[i], a2, b2) && side(b[j], b2, a[i]) !== side(b[j], b2, a2)),
+    );
+  };
+  /** The dashed lines that meet a connector, as the stage of the line and the key of the connector. */
+  const crossings = (layout: PipelineLayout, hangs: { stage: { id: string }; path: string }[]) =>
+    hangs.flatMap((h) =>
+      layout.edges.filter((e) => meet(pointsOf(h.path), pointsOf(e.path))).map((e) => `${h.stage.id} x ${e.key}`),
+    );
+
+  it("puts each one below its column, and covers no other element", () => {
+    const layout = lay(
+      [
+        ...sequence(3),
+        stage("11", { parentId: "1" }),
+        stage("12", { parentId: "1" }),
+        branch("21", "2"),
+        branch("22", "2"),
+        stage("23", { parentId: "22" }),
+      ],
+      ["list:1"],
+    );
+    const { hangs, height } = layoutHanging(layout, new Map(layout.nodes.map((n) => [n.stage.id, 2])));
+    expect(hangs).toHaveLength(2 * layout.nodes.length);
+    // Only these nodes have no element below them. The heading of the list is below stage 22.
+    expect([...new Set(hangs.filter((h) => !h.apart).map((h) => h.stage.id))]).toEqual(["12", "2", "3"]);
+    const boxes = [
+      ...layout.nodes.map((n) => box(n, NODE_HEIGHT)),
+      ...layout.headings.map((h) => box(h, HEADING_HEIGHT)),
+      ...hangs.map((h) => box(h, HANG_HEIGHT)),
+    ];
+    for (const [i, a] of boxes.entries()) {
+      expect(a.left).toBeGreaterThanOrEqual(0);
+      expect(a.right).toBeLessThanOrEqual(layout.width);
+      expect(a.bottom).toBeLessThanOrEqual(height);
+      for (const b of boxes.slice(i + 1)) {
+        expect(a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom).toBe(false);
+      }
+    }
+    expect(crossings(layout, hangs)).toEqual([]);
+  });
+
+  it("crosses no connector from the middle one of three branches", () => {
+    const layout = lay([...sequence(3), branch("21", "2"), branch("22", "2"), branch("23", "2")]);
+    const lowest = layout.nodes.find((n) => n.stage.id === "23")!;
+    const { hangs } = layoutHanging(layout, new Map([["22", 2]]));
+    expect(hangs.map((h) => [h.stage.id, h.apart])).toEqual([["22", true], ["22", true]]);
+    expect(crossings(layout, hangs)).toEqual([]);
+    // The first line does not touch the lowest branch, because the task run is not of that stage.
+    const [first, second] = hangs.map((h) => pointsOf(h.path));
+    expect(first[0][1]).toBeGreaterThan(lowest.y + NODE_HEIGHT);
+    expect(first[first.length - 1][1]).toBe(hangs[0].y);
+    expect(second.map(([, y]) => y)).toEqual([hangs[0].y + HANG_HEIGHT, hangs[1].y]);
+    // The check itself finds a line that goes down on the left of the branches.
+    expect(crossings(layout, [{ stage: { id: "22" }, path: `M${lowest.x - 12} 0V${layout.height}` }])).toContain("22 x 2>23");
+  });
+
+  it("keeps the height with no task run, and gives no place to a hidden stage", () => {
+    const layout = lay([stage("1"), stage("11", { parentId: "1" })]);
+    expect(layoutHanging(layout, new Map())).toEqual({ hangs: [], height: layout.height });
+    expect(layoutHanging(layout, new Map([["11", 1]]))).toEqual({ hangs: [], height: layout.height });
   });
 });
 

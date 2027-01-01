@@ -63,6 +63,13 @@
   letter-spacing: .3px;
 }
 
+/* The count of the started task runs that outlive the build. */
+.lateTasks {
+  color: var(--info-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .tone_ok { background: var(--ok-soft); color: var(--ok-text); }
 .tone_bad { background: var(--bad-soft); color: var(--bad-text); }
 .tone_warn { background: var(--warn-soft); color: var(--warn-text); }

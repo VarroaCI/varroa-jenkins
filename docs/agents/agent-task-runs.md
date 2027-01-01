@@ -125,7 +125,9 @@ The build page shows the entries of `agentTasks`. A build with no entry shows no
 
 - **The stage.** The **Pipeline** card marks a stage that has a task run, and it shows the
   state of each run below the state of the stage. A stage shows at most three states and
-  the count of the others.
+  the count of the others. After the build ends, a task run with the start mode `started` has a
+  box below the stage. The box and the details show its state, and the stage node or the list
+  row does not. The limit of three states and the count then apply to the task runs with no box.
 - **The details.** Select the stage to see its task runs below the graph: the state, the
   duration, the exit code, the pull request, and the result. The page cuts a long result.
   It shows a number as the browser reads it, so give an exact large number as text.

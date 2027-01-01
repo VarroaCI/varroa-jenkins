@@ -2639,6 +2639,61 @@ describe("task events", () => {
       expect(mockGetRun).toHaveBeenCalledTimes(4);
     });
 
+    it("a lost frame of a started task run delays its end, and the end stops the slow poll", async () => {
+      const late = (state: RunAgentTask["state"]) => createRunTask({ startMode: "started", waited: false, state });
+      tenantStreamReady("open");
+      mockGetRun.mockResolvedValue(taskRun([late("running")]));
+      renderPage();
+      await pass(0);
+      expect(screen.getByText("1 task run still runs")).toBeInTheDocument();
+      const reads = mockGetRun.mock.calls.length;
+      await pass(14_999);
+      expect(mockGetRun).toHaveBeenCalledTimes(reads);
+
+      // The read is slow, so the next intervals start no second read. One read follows it.
+      const slow = heldRead();
+      await pass(45_001);
+      expect(mockGetRun).toHaveBeenCalledTimes(reads + 1);
+      mockGetRun.mockResolvedValue(taskRun([late("completed")]));
+      await slow.answer(taskRun([late("running")]));
+      expect(mockGetRun).toHaveBeenCalledTimes(reads + 2);
+      expect(stageNode("Review")).toHaveTextContent("Completed");
+      expect(screen.queryByText("1 task run still runs")).toBeNull();
+      await pass(120_000);
+      expect(mockGetRun).toHaveBeenCalledTimes(reads + 2);
+    });
+
+    it("a record that is gone stops the slow poll", async () => {
+      tenantStreamReady("open");
+      mockGetRun.mockResolvedValue(taskRun([createRunTask({ startMode: "started", waited: false })]));
+      renderPage();
+      await pass(0);
+      const reads = mockGetRun.mock.calls.length;
+      mockGetRun.mockRejectedValue(new ApiError(404, "not found", null));
+      await pass(15_000);
+      expect(screen.getByText("This run no longer exists.")).toBeInTheDocument();
+      await pass(120_000);
+      expect(mockGetRun).toHaveBeenCalledTimes(reads + 1);
+    });
+
+    it("an ended build with no started task run that still runs starts no slow poll", async () => {
+      tenantStreamReady("open");
+      const started = { startMode: "started", waited: false } as const;
+      for (const tasks of [undefined, [createRunTask()], [createRunTask({ ...started, state: "completed" })]]) {
+        mockGetRun.mockClear();
+        mockGetRun.mockResolvedValue(taskRun(tasks));
+        const timers = vi.spyOn(globalThis, "setInterval");
+        const { unmount } = renderPage();
+        await pass(0);
+        const reads = mockGetRun.mock.calls.length;
+        await pass(120_000);
+        expect(mockGetRun).toHaveBeenCalledTimes(reads);
+        expect(timers.mock.calls.filter(([, ms]) => ms === 15_000)).toEqual([]);
+        timers.mockRestore();
+        unmount();
+      }
+    });
+
     it("a 404 of a stream read before the first poll answer leaves Loading, and the poll goes on", async () => {
       const first = heldRead();
       const { repaint } = renderPage();
@@ -3011,6 +3066,51 @@ describe("header pill", () => {
   });
 });
 
+describe("ended build", () => {
+  const LATE_2 = "00000000-0000-7000-8000-0000000000b2";
+  const late = (stepId: string, over: Partial<RunAgentTask> = {}) =>
+    createRunTask({ stepId, startMode: "started", waited: false, ...over });
+  const head = () => document.querySelector(`.${styles.head}`)!;
+
+  it("Two task runs outlive the build", async () => {
+    mockGetRun.mockResolvedValue(taskRun([late("a"), late("b", { state: "waiting_approval", runId: LATE_2, task: "release-notes" })]));
+    approvalsBy({ [LATE_2]: [createTaskApproval({ sessionId: LATE_2 })] });
+    renderPage();
+    await waitFor(() => expect(taskBar()).toBeInTheDocument());
+    expect(pill()).toBe("Passed");
+    expect(within(head() as HTMLElement).getByText("2 task runs still run")).toBeInTheDocument();
+    const rows = within(taskBar()!).getAllByRole("listitem");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent("release-notes");
+  });
+
+  it("The last task run ends", async () => {
+    tenantStreamReady("open");
+    mockGetRun.mockResolvedValue(taskRun([late("a", { state: "completed" }), late("b")]));
+    renderPage();
+    expect(await screen.findByText("1 task run still runs")).toBeInTheDocument();
+    mockGetRun.mockResolvedValue(taskRun([late("a", { state: "completed" }), late("b", { state: "failed" })]));
+    await runFrames(taskEvent("run-1"));
+    await waitFor(() => expect(head()).not.toHaveTextContent(/task run/));
+    // The failed task run changes no result, and the graph keeps both task runs.
+    expect(pill()).toBe("Passed");
+    expect(Array.from(document.querySelectorAll("[data-hang] [class*=hangState]")).map((s) => s.textContent)).toEqual(["Completed", "Failed"]);
+  });
+
+  it("the head names no task run of a running build, and no waited one", async () => {
+    mockGetRun.mockResolvedValue(taskRun([late("a")], RUNNING));
+    const { unmount } = renderPage();
+    await waitFor(() => expect(stageNode("Review")).toHaveTextContent("Running"));
+    expect(head()).not.toHaveTextContent(/task run/);
+    expect(document.querySelector("[data-hang]")).toBeNull();
+    unmount();
+    mockGetRun.mockResolvedValue(taskRun([createRunTask()]));
+    renderPage();
+    await waitFor(() => expect(stageNode("Review")).toHaveTextContent("Running"));
+    expect(head()).not.toHaveTextContent(/task run/);
+  });
+});
+
 describe("answer", () => {
   const approval = createTaskApproval();
   const show = async () => {
@@ -3177,7 +3277,7 @@ describe("controls", () => {
 
 describe("no task element", () => {
   const expectPlain = () => {
-    expect(document.querySelector('[data-mark], [data-task-line], [data-panel], .lucide-bot')).toBeNull();
+    expect(document.querySelector('[data-mark], [data-task-line], [data-panel], [data-hang], .lucide-bot')).toBeNull();
     expect(taskBar()).toBeNull();
     expect(screen.queryByRole("region", { name: "Tasks outside a stage" })).toBeNull();
     expect(document.body.textContent).not.toMatch(/task/i);
