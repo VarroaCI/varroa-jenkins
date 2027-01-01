@@ -52,7 +52,7 @@ is busy, the step waits:
 
 - 60 seconds after a skip for `concurrency` or `sandbox_unavailable`, it makes a new attempt. The build
   log shows each one.
-- After 10 attempts in about nine minutes, the start is `skipped`. Each new call of the step can make
+- After 10 attempts in about ten minutes, the start is `skipped`. Each new call of the step can make
   up to 10 attempts.
 - A build has at most 200 attempts. The next one fails the step with `CAPPED`.
 - Builds that wait have no order.
