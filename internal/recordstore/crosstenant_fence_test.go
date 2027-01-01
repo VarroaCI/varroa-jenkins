@@ -10,8 +10,11 @@ import (
 )
 
 // fenceTenantCreatedAt is the creation time of the present Tenant object in
-// the run fence tests. Its fence instant is the end of that second.
-var fenceTenantCreatedAt = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+// the run fence tests. Its fence instant is the end of that second, so the
+// value is a whole second. The tests store runs around it, so it follows the
+// present time and not a fixed month: a test database has partitions only
+// around the present month.
+var fenceTenantCreatedAt = time.Now().UTC().Truncate(time.Second).Add(-72 * time.Hour)
 
 // seedLivePlacementCreatedAt inserts one live placement row (generation 1)
 // of tenant on cluster, with policy and a tenant creation time. A zero

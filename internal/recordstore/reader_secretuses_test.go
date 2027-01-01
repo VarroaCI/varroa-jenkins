@@ -201,6 +201,9 @@ func TestSecretUsesPlan(t *testing.T) {
 	pool, _ := setupLedgerPool(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
+	// The rows cover less than 878 days. The 29 full months before the present
+	// month have at least 880 days, so each row has a partition on each day of
+	// the month.
 	if _, err := pool.Exec(ctx, `
 		DO $$
 		DECLARE m date := date_trunc('month', now() AT TIME ZONE 'UTC')::date;
@@ -216,7 +219,7 @@ func TestSecretUsesPlan(t *testing.T) {
 		SELECT now() - make_interval(mins => i * 16), 'plan-' || i, 'core', 'cells', 'cell-a', 'jenkins', 'info', 'secret.read', 'row',
 			'tenant-' || i % 200 || '/app', 'tenant-' || i % 200,
 			jsonb_build_object('type', 'secret.read', 'secretName', 'deploy-key')
-		FROM generate_series(1, 80000) AS i;
+		FROM generate_series(1, 79000) AS i;
 		ANALYZE varroa.activity;
 	`); err != nil {
 		t.Fatal(err)
