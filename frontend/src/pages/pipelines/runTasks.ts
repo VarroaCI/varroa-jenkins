@@ -33,14 +33,29 @@ export const entryKey = (e: RunAgentTask) => `${e.stepId}-${e.attempt}`;
 
 const waits = (e: RunAgentTask) => e.state === "waiting_approval";
 
-/** groupTasks puts each entry on the node of its stage. stages maps each stage id of the record to its node. */
+/** namesAttempt answers true for an entry that names its step and its attempt. */
+const namesAttempt = (e: RunAgentTask) => !!e.stepId && e.attempt >= 1;
+
+/**
+ * presentEntries leaves out each skipped entry that has a later attempt of the same step.
+ * Any other entry stays, so a live task run always shows. An entry that does not name its
+ * step or its attempt also stays, and it hides no other entry.
+ */
+function presentEntries(entries: readonly RunAgentTask[]): RunAgentTask[] {
+  const last = new Map<string, number>();
+  for (const e of entries.filter(namesAttempt)) last.set(e.stepId, Math.max(e.attempt, last.get(e.stepId) ?? 0));
+  return entries.filter((e) => e.state !== "skipped" || !namesAttempt(e) || e.attempt === last.get(e.stepId));
+}
+
+/** groupTasks puts each present entry on the node of its stage. stages maps each stage id of the record to its node. */
 export function groupTasks(
   entries: readonly RunAgentTask[],
   stages: ReadonlyMap<string, Pick<StageNode, "id">>,
 ): TaskGroups {
   const byStage = new Map<string, RunAgentTask[]>();
   const outside: RunAgentTask[] = [];
-  for (const e of [...entries.filter(waits), ...entries.filter((e) => !waits(e))]) {
+  const present = presentEntries(entries);
+  for (const e of [...present.filter(waits), ...present.filter((e) => !waits(e))]) {
     const node = stages.get(e.stageId);
     if (!node) outside.push(e);
     else if (byStage.has(node.id)) byStage.get(node.id)!.push(e);
@@ -76,6 +91,10 @@ export function taskReason(e: RunAgentTask): string {
   if (e.skipReason) return labelFor("skipReasons", e.skipReason);
   return e.errorCode ? labelFor("streamErrorCodes", e.errorCode) : "";
 }
+
+/** attemptText names an attempt after the first one. It says nothing of the state of an earlier attempt. */
+export const attemptText = ({ attempt }: Pick<RunAgentTask, "attempt">) =>
+  attempt > 1 ? `${attempt}, after ${plural(attempt - 1, "earlier attempt", "earlier attempts")}` : "";
 
 /** isShortEntry answers true for an entry of a reader who may not read the task run. */
 export const isShortEntry = (e: RunAgentTask) => e.runId === undefined;

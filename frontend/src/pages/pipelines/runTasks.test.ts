@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createRunTask, createShortRunTask } from "../../test/agentTaskFactories";
 import type { RunAgentTask } from "../../types";
 import { buildStageTree } from "./stageTree";
-import { groupTasks, isLiveTask, isShortEntry, liveTaskCounts, resultPreview, stateList, stillRunning, taskMarks, taskName, taskState, taskStateText, waitsForPerson } from "./runTasks";
+import { attemptText, groupTasks, isLiveTask, isShortEntry, liveTaskCounts, resultPreview, stateList, stillRunning, taskMarks, taskName, taskState, taskStateText, waitsForPerson } from "./runTasks";
 
 /** Stage 3 is a parallel branch that holds the stage 4 of the same name, so the tree draws the two as one node. */
 const stages = buildStageTree([
@@ -26,6 +26,38 @@ describe("groupTasks", () => {
     const { byStage, outside } = groupTasks([task("a", { stageId: "" }), task("b", { stageId: "19" })], stages);
     expect(byStage.size).toBe(0);
     expect(outside.map((e) => e.stepId)).toEqual(["a", "b"]);
+  });
+
+  it.each([
+    ["a missing attempt", { attempt: undefined }],
+    ["the attempt 0", { attempt: 0 }],
+    ["no step id", { stepId: "" }],
+    ["a missing step id", { stepId: undefined }],
+  ])("keeps a skipped entry with %s, and lets it hide no other entry", (_, over) => {
+    const odd = task("a", { state: "skipped", runId: "odd", ...over });
+    const next = task("a", { state: "skipped", runId: "next", ...over, attempt: 2 });
+    const ids = (list: RunAgentTask[]) => groupTasks(list, stages).byStage.get("2")?.map((e) => e.runId);
+    expect(ids([odd])).toEqual(["odd"]);
+    expect(ids([odd, next])).toEqual(["odd", "next"]);
+    // The usable attempts of a step still follow the rule beside such an entry.
+    const usable = [task("a", { state: "skipped", runId: "first" }), task("a", { attempt: 2, runId: "second" })];
+    expect(ids([odd, ...usable])).toEqual(["odd", "second"]);
+    expect(ids([...usable, odd])).toEqual(["second", "odd"]);
+  });
+
+  it("leaves out a skipped entry only when its own step has a later attempt", () => {
+    const entries = [
+      task("a", { state: "skipped" }),
+      task("b", { state: "skipped" }),
+      task("c", { state: "running" }),
+      task("a", { attempt: 2, state: "skipped" }),
+      task("c", { attempt: 2, state: "running" }),
+    ];
+    const keys = (list: readonly RunAgentTask[] | undefined) => list?.map((e) => `${e.stepId}${e.attempt}`);
+    expect(keys(groupTasks(entries, stages).byStage.get("2"))).toEqual(["b1", "c1", "a2", "c2"]);
+    // The order of the list does not decide which attempt is the later one.
+    expect(keys(groupTasks([...entries].reverse(), stages).byStage.get("2"))).toEqual(["c2", "a2", "c1", "b1"]);
+    expect(keys(groupTasks(entries, new Map()).outside)).toEqual(["b1", "c1", "a2", "c2"]);
   });
 });
 
@@ -54,6 +86,10 @@ describe("the text of an entry", () => {
     expect(taskState("constructor")).toEqual({ label: "constructor", tone: "idle" });
     expect(taskStateText(task("a", { state: "failed", errorCode: "toString" }))).toBe("Failed: toString");
     expect(stateList("")).toEqual([]);
+  });
+
+  it("names each attempt after the first one", () => {
+    expect([1, 2, 10].map((attempt) => attemptText({ attempt }))).toEqual(["", "2, after 1 earlier attempt", "10, after 9 earlier attempts"]);
   });
 
   it("removes the tenant from a qualified name", () => {

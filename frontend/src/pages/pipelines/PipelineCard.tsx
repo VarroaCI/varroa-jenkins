@@ -133,8 +133,9 @@ export function PipelineCard({ onSelect, skipTo, approvals = NO_APPROVALS, ref }
 
   // A move of the mark can close the bundle that holds the focus, or the bundle
   // of the panel that holds it. The focus then goes to the control of that
-  // bundle, not to the body. A record can also remove the stage or its panel. The
-  // focus then goes to the node, to the marked stage, or to the element after the card.
+  // bundle, not to the body. A record can also remove the stage, its panel, or the
+  // attempt that the panel showed. The focus then goes to the node, to the marked
+  // stage, or to the element after the card.
   const navRef = useRef<HTMLElement>(null);
   const focusedRef = useRef<{ key: string; element: Element } | undefined>(undefined);
   useLayoutEffect(() => {
@@ -149,7 +150,7 @@ export function PipelineCard({ onSelect, skipTo, approvals = NO_APPROVALS, ref }
       ?? document.getElementById(skipTo);
     control?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, tree, panelOf?.id]);
+  }, [open, tree, panelEntries]);
 
   const closePanel = () => {
     const opener = Array.from(navRef.current?.querySelectorAll<HTMLElement | SVGElement>("[data-key]") ?? [])
