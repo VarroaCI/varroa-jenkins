@@ -76,6 +76,10 @@ const cellInitRollCap = 30 * time.Minute
 // stays stuck in a Ready pod still rolls (see miteRollDeadline).
 const cellMiteRollHoldCap = 30 * time.Minute
 
+// cellStoppedMessage is the CellReady message of a cell that
+// spec.powerState keeps at zero replicas.
+const cellStoppedMessage = "the cell is stopped (spec.powerState=Stopped)"
+
 // cellRollHeldPrefix starts the CellReady message of a held roll.
 const cellRollHeldPrefix = "roll held: "
 
@@ -465,6 +469,25 @@ func (r *Reconciler) evaluateCellReadiness(ctx context.Context, cr *v1alpha1.Con
 
 	var cond v1alpha1.ControllerCondition
 	switch {
+	case cr.Status.Phase == v1alpha1.ControllerPhaseStopped:
+		// This case goes before the configuration gates. The Stopped branch
+		// resolves no bundle, so a stored gate failure never clears, and it
+		// would hold the eviction clock. No roll applies, because a stopped
+		// cell gets no new pod.
+		if cell.UnreadySince == nil {
+			since := metav1.NewTime(now)
+			cell.UnreadySince = &since
+			cell.Evacuate = false
+		}
+		if now.Sub(cell.UnreadySince.Time) >= 2*r.cellUnreadyGrace(ctx, cr) {
+			cell.Evacuate = true
+		}
+		cond = v1alpha1.ControllerCondition{
+			Type:    v1alpha1.ConditionCellReady,
+			Status:  metav1.ConditionFalse,
+			Reason:  v1alpha1.ReasonNotProvisioned,
+			Message: cellStoppedMessage,
+		}
 	case gateReason != "":
 		// A configuration gate never rolls and never replaces its own
 		// reason: unreadySince, rolledAt, and evacuate are left untouched.

@@ -34,9 +34,14 @@ durability property has no mesh.
 
 ## The two windows
 
-Each wait is a constant. The **arm window** is 15 minutes from the claim, and bounds the wait for a
-replacement cell. The **resume deadline** is 6 minutes from the dispatch, and bounds the resume.
+Each wait is a constant. The **arm window** is 15 minutes from the time when Varroa arms the lost
+run, and bounds the wait for a replacement cell. Varroa arms the run when the confirmed loss of its
+pod is 30 seconds old, by default. The **resume deadline** is 6 minutes from the dispatch, and bounds the resume.
 Past either window the run reads `INTERRUPTED` with the reason `resume-timeout`.
+
+A cell that gets no new pod, such as a [stopped cell](cells.md#stop-a-cell), can lose its
+slot only after twice the pool's `unreadyGracePeriod`, 10 minutes by default. That clock starts when
+the cell stops being ready. The arm window starts later, when Varroa arms the run. A long grace, or a pool with no ready cell, can use up the arm window.
 
 **The arm window delays the mark.** Without the mesh, a lost run is marked 30 seconds after the
 confirmation. With the mesh it waits up to 15 minutes. That wait has two costs: the pipelines page

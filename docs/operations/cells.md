@@ -15,7 +15,8 @@ A cell has no ingress host. Tenants use the
 Six limitations apply:
 
 - A cell never auto-hibernates.
-- `powerState: Stopped` on a cell destroys every in-flight build.
+- `powerState: Stopped` on a cell destroys each build that still runs when the pod exits, unless the
+  [pipeline mesh](pipeline-mesh.md) resumes it elsewhere. See [Stop a cell](#stop-a-cell).
 - Every branch source on a cell sees each webhook; only the job whose SCM matches reacts.
 - A rehydrated run shows no stage view, culprits, or test detail.
 - The role-strategy screen shows an unknown service identity until the first build.
@@ -290,6 +291,21 @@ A failed delete of the cloud identity holds the finalizer after the placement is
 **Eviction.** Past twice that grace period, the operator sets `status.cell.evacuate`, and every
 tenant moves off on its next placement tick. The init wait and the `MiteUnreachable` wait apply here too. Only recovery clears
 `evacuate`, `unreadySince`, and `rolledAt`.
+
+### Stop a cell
+
+- The cell reports `CellReady=False` with the reason `NotProvisioned`.
+- A build that ends before the pod exits keeps its result.
+- Each tenant stays for twice the grace period (default 10 minutes). Then it moves to an applied
+  and ready standby, or another ready cell. With none, slot 0 stays bound, and a
+  [higher slot](tenant-slots.md#a-standby-takes-a-slot-whose-holder-dies) becomes empty.
+- The command of a new run waits for the stopped cell, and starts only if you power it on before
+  the move. A granted build can [start on the new cell](cell-loss.md#the-re-fire).
+- After a power-on before the eviction, the tenants stay if the cell is ready within twice a new
+  grace period.
+
+A pool does not replace a stopped cell. To remove it, delete its `Controller`. A hibernated cell
+keeps its tenants: new work wakes it.
 
 ## Troubleshoot placement
 

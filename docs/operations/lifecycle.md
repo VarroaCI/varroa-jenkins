@@ -11,7 +11,7 @@ varroactl hibernate controller <namespace>/<name>
 varroactl wake controller <namespace>/<name>
 ```
 
-`Stopped` scales Jenkins to zero while keeping its storage and configuration. It does not wake for traffic or webhooks. Starting returns it through provisioning.
+`Stopped` scales Jenkins to zero while keeping its storage and configuration. It does not wake for traffic or webhooks. Starting returns it through provisioning. A cell keeps no storage. Its tenants stay until the cell evicts them, after 10 minutes by default, and then move if another cell can take them. See [Stop a cell](cells.md#stop-a-cell).
 
 Hibernation is separate from `spec.powerState`. Enable automatic hibernation with:
 

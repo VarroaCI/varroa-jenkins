@@ -795,6 +795,13 @@ func performMove(ctx context.Context, in Inputs, tenant *v1alpha1.Tenant, status
 	newCell := moveTarget(in, tenant, status)
 	// Only an involuntary move reaches this branch: performVoluntaryMove calls performMove only after moveTarget answered a cell on the same inputs.
 	if newCell == nil {
+		// The tenant waits here with no bound on the time, and it stays bound
+		// to oldCell. The record store must learn of a lost pod or a member
+		// change as it does on the keep path, or each build of a lost pod
+		// stays RUNNING.
+		if oldCell != nil {
+			maybeReannounce(ctx, in, tenant, status, *oldCell, ResolvedPoolName(tenant.Spec.Pipelines), nowT, out)
+		}
 		reason, message := noCandidateReason(in, tenant)
 		setPlaced(status, metav1.ConditionFalse, reason, message, nowT)
 		return

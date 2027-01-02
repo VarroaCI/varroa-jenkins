@@ -206,8 +206,8 @@ func TestDesiredMembersPromotesTheNewestAppliedStandby(t *testing.T) {
 func TestPromotionBreaksATieByCellName(t *testing.T) {
 	at := fixedNow
 	standbys := []MemberBinding{
-		{Cell: "cell-z", Namespace: "cells-ns", Role: v1alpha1.TenantMemberRoleStandby, Applied: true, AppliedAt: &at},
-		{Cell: "cell-b", Namespace: "cells-ns", Role: v1alpha1.TenantMemberRoleStandby, Applied: true, AppliedAt: &at},
+		{Cell: "cell-z", Namespace: "cells-ns", Role: v1alpha1.TenantMemberRoleStandby, Applied: true, Ready: true, AppliedAt: &at},
+		{Cell: "cell-b", Namespace: "cells-ns", Role: v1alpha1.TenantMemberRoleStandby, Applied: true, Ready: true, AppliedAt: &at},
 	}
 	chosen := takePromotionSource(&standbys, map[string]bool{})
 	if chosen == nil || chosen.Cell != "cell-b" {
@@ -223,10 +223,62 @@ func TestPromotionBreaksATieByCellName(t *testing.T) {
 // through to the existing move path.
 func TestPromotionSkipsAnUnappliedStandby(t *testing.T) {
 	standbys := []MemberBinding{
-		{Cell: "cell-b", Namespace: "cells-ns", Role: v1alpha1.TenantMemberRoleStandby, Applied: false},
+		{Cell: "cell-b", Namespace: "cells-ns", Role: v1alpha1.TenantMemberRoleStandby, Ready: true, Applied: false},
 	}
 	if chosen := takePromotionSource(&standbys, map[string]bool{}); chosen != nil {
 		t.Fatalf("an unapplied standby was promoted: %+v", chosen)
+	}
+}
+
+// TestPromotionSkipsAStandbyThatIsNotReady asserts that a standby on a cell
+// that is not ready takes no slot, also when its applied time is the newest.
+// It stays a standby, and the ready one takes the slot.
+func TestPromotionSkipsAStandbyThatIsNotReady(t *testing.T) {
+	tenant := slotTenant(2, 2)
+	older, newer := fixedNow.Add(-time.Hour), fixedNow.Add(-time.Minute)
+	setup := func(cells ...CellCandidate) (Inputs, *v1alpha1.TenantStatus) {
+		in := testInputs()
+		in.Cells = cells
+		status := placedStatus(3)
+		status.Placement.Members = []v1alpha1.TenantMemberStatus{
+			memberStatus("cell-a", v1alpha1.TenantMemberRoleActive, intPtr(0)),
+			memberStatus("cell-down", v1alpha1.TenantMemberRoleStandby, nil),
+			memberStatus("cell-up", v1alpha1.TenantMemberRoleStandby, nil),
+		}
+		in.LastSync = &SyncCache{Members: []AnnounceMember{
+			{Cell: "cell-down", Namespace: "cells-ns", Role: v1alpha1.TenantMemberRoleStandby, AppliedAt: &newer},
+			{Cell: "cell-up", Namespace: "cells-ns", Role: v1alpha1.TenantMemberRoleStandby, AppliedAt: &older},
+		}}
+		return in, status
+	}
+	slotZero := appliedCell("cell-a", tenant.Name)
+	down := appliedCell("cell-down", tenant.Name)
+	down.CellReady = false
+	up := appliedCell("cell-up", tenant.Name)
+
+	in, status := setup(slotZero, down, up)
+	members, _ := desiredMembers(in, tenant, status, &slotZero, fixedNow)
+	if m := findMember(members, "cell-up"); m == nil || m.slotValue() != 1 {
+		t.Errorf("cell-up did not take slot 1: %+v", members)
+	}
+	if m := findMember(members, "cell-down"); m == nil || m.Role != v1alpha1.TenantMemberRoleStandby {
+		t.Errorf("cell-down did not stay a standby: %+v", members)
+	}
+	if got := promotionCellForSlotZero(in, tenant, status); got == nil || got.Name != "cell-up" {
+		t.Errorf("promotion for slot 0 = %+v, want cell-up", got)
+	}
+
+	in, status = setup(slotZero, down)
+	members, reason := desiredMembers(in, tenant, status, &slotZero, fixedNow)
+	if m := findMember(members, "cell-down"); m == nil || m.Role != v1alpha1.TenantMemberRoleStandby {
+		t.Errorf("cell-down did not stay a standby with no other cell: %+v", members)
+	}
+	if reason != v1alpha1.TenantReasonSlotPending {
+		t.Errorf("reason = %q, want SlotPending", reason)
+	}
+	if replacementExists(in, tenant, []MemberBinding{newMember(in, tenant, down,
+		v1alpha1.TenantMemberRoleStandby, nil, fixedNow)}, map[string]bool{"cells-ns/cell-a": true}) {
+		t.Error("a standby that is not ready counts as a replacement")
 	}
 }
 

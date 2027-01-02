@@ -15,7 +15,10 @@ builds. A dead stream only makes the operator reconcile sooner.
 
 A pod read is proof. The operator writes the pod's unique identifier into
 `Controller.status.cell.instance`. A pod that is absent, `Failed`, or `Succeeded` counts as no
-pod; a `Running` or `Pending` pod does not. A failed read clears nothing, so an API outage never
+pod; a `Running` or `Pending` pod does not. A [stopped cell](cells.md#stop-a-cell) keeps its pod
+during the termination drain, and a build that ends in that time keeps its result. A build that still
+runs when the pod exits is lost, unless the [pipeline mesh](pipeline-mesh.md) resumes it on another
+cell. A failed read clears nothing, so an API outage never
 reports a live cell as gone. The placement announcement names each confirmed instance and the
 time its read proved it.
 

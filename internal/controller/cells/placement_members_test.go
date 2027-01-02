@@ -201,3 +201,91 @@ func TestPlaceReportsADeadInstanceForEveryMember(t *testing.T) {
 		t.Fatalf("the announcement reports no dead instance for slot 1: %+v", seen[0].DeadInstances)
 	}
 }
+
+// TestPlaceReportsALostPodWithNoTarget asserts that a tenant whose slot 0
+// cell evacuates with no target announces as a bound tenant does: a live pod
+// at the resync window, a lost pod once, and nothing on an unchanged tick.
+func TestPlaceReportsALostPodWithNoTarget(t *testing.T) {
+	tenant := testTenant()
+	live := appliedCell("cell-a", tenant.Name)
+	live.CellReady, live.Evacuate, live.MiteConnected = false, true, true
+	gone := live
+	gone.Instance, gone.PreviousInstance, gone.MiteConnected = "", live.Instance, false
+	replaced := gone
+	replaced.Instance = "uid-new"
+
+	type step struct {
+		name     string
+		cell     CellCandidate
+		announce bool
+		dead     string
+	}
+	for name, tc := range map[string]struct {
+		last  *SyncCache
+		steps []step
+	}{
+		"the pod goes after the eviction": {
+			last: &SyncCache{
+				Cell: "cell-a", CellNamespace: "cells-ns", Generation: 3, CellInstance: live.Instance,
+				At: fixedNow.Add(-2 * syncResyncInterval),
+			},
+			steps: []step{
+				{"live pod past the resync window", live, true, ""},
+				{"live pod, no change", live, false, ""},
+				{"pod gone", gone, true, live.Instance},
+				{"pod gone, no change", gone, false, ""},
+			},
+		},
+		"the operator restarts after the pod is replaced": {
+			steps: []step{
+				{"new pod, empty cache", replaced, true, live.Instance},
+				{"new pod, no change", replaced, false, ""},
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := testInputs()
+			in.LastSync = tc.last
+			status := placedStatus(3)
+			for _, s := range tc.steps {
+				var seen []AnnounceRequest
+				in.Announce = recordingAnnounce(true, &seen)
+				in.Cells = []CellCandidate{s.cell}
+				out, err := Place(context.Background(), in, tenant, status)
+				if err != nil {
+					t.Fatalf("%s: Place: %v", s.name, err)
+				}
+				if out.SyncCacheUpdate != nil {
+					in.LastSync = out.SyncCacheUpdate
+				}
+				if p := status.Placement; p.Cell != "cell-a" || p.Generation != 3 {
+					t.Errorf("%s: placement = %s/%d, want cell-a/3", s.name, p.Cell, p.Generation)
+				}
+				if got := placedReason(status); got != v1alpha1.TenantReasonAwaitingCell {
+					t.Errorf("%s: reason = %q, want AwaitingCell", s.name, got)
+				}
+				if !s.announce {
+					if len(seen) != 0 {
+						t.Errorf("%s: announcements = %+v, want none", s.name, seen)
+					}
+					continue
+				}
+				if len(seen) != 1 {
+					t.Fatalf("%s: announcements = %d, want 1", s.name, len(seen))
+				}
+				got := seen[0]
+				if got.Generation != 3 || got.CellInstance != s.cell.Instance || got.CellAlive != s.cell.MiteConnected {
+					t.Errorf("%s: announce = generation %d, instance %q, alive %v, want 3, %q, %v", s.name,
+						got.Generation, got.CellInstance, got.CellAlive, s.cell.Instance, s.cell.MiteConnected)
+				}
+				switch {
+				case s.dead == "" && len(got.DeadInstances) != 0:
+					t.Errorf("%s: dead = %+v, want none", s.name, got.DeadInstances)
+				case s.dead != "" && (len(got.DeadInstances) != 1 || got.DeadInstances[0].Instance != s.dead ||
+					got.DeadInstances[0].ConfirmedGoneAt == nil):
+					t.Errorf("%s: dead = %+v, want %s confirmed gone", s.name, got.DeadInstances, s.dead)
+				}
+			}
+		})
+	}
+}
