@@ -76,8 +76,18 @@ boundary builds it twice.
 
 ## A standby takes a slot whose holder dies
 
-When the operator confirms a slot holder's pod gone, it promotes a standby into that slot: the one
-with the newest applied time, ties broken by name.
+A holder loses its slot when its `Controller` is gone, or when it stays not ready for twice the
+pool's `unreadyGracePeriod`, 10 minutes by default. The slot waits for that time also when
+another cell is ready. The operator then promotes a standby that is ready and has applied the tenant:
+the one with the newest applied time, ties broken by name. With no such standby, the slot takes
+another ready cell of the pool that has room.
+
+With no such cell, slot 0 stays on its old cell, and the tenant reports `AwaitingCell` or
+`CellCapReached`. A higher slot becomes empty, and the tenant reports `SlotPending` while slot 0 has
+a ready cell.
+
+A holder whose new pod is ready before that time keeps its slot. A
+[stopped cell](cells.md#stop-a-cell) gets no new pod until you power it on.
 
 The promoted cell already holds the tenant folder and its history, so the slot stays warm. It
 keeps its slot index and job set, so no job's home changes. The agent Service

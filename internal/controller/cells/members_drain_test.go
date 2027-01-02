@@ -304,7 +304,7 @@ func TestStaleMembersMessageMarksADrainingMember(t *testing.T) {
 func TestPromotionSkipsADrainingStandby(t *testing.T) {
 	at := fixedNow
 	standbys := []MemberBinding{{
-		Cell: "cell-c", Namespace: "cells-ns", Applied: true, Draining: true, AppliedAt: &at,
+		Cell: "cell-c", Namespace: "cells-ns", Applied: true, Ready: true, Draining: true, AppliedAt: &at,
 	}}
 	if got := takePromotionSource(&standbys, map[string]bool{}); got != nil {
 		t.Errorf("a draining standby must not be a promotion source, got %+v", got)

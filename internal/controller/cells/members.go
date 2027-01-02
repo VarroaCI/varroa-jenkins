@@ -33,6 +33,9 @@ type MemberBinding struct {
 	Instance string
 	// Applied is true when this member's cell reports the tenant applied.
 	Applied bool
+	// Ready is true when this member's cell reports CellReady. Only the
+	// promotion choice reads it. A member that is not ready keeps its place.
+	Ready bool
 	// AppliedAt is when this member's cell first reported the tenant
 	// applied. The promotion choice reads it.
 	AppliedAt *time.Time
@@ -201,11 +204,12 @@ func replaceSlotHolder(in Inputs, tenant *v1alpha1.Tenant, slot int32, standbys 
 // cell name ascending. A newer applied time means a fresher folder. It
 // answers nil when no applied standby remains. A stale standby is never a
 // promotion source, because it would bind the slot to a cell of the old
-// profile or pool. A draining standby is never a promotion source either.
+// profile or pool. A draining standby is never a promotion source either. A
+// standby whose cell is not ready runs no build, so it takes no slot.
 func takePromotionSource(standbys *[]MemberBinding, held map[string]bool) *MemberBinding {
 	best := -1
 	for i, s := range *standbys {
-		if !s.Applied || s.Stale || s.Draining || held[memberKey(s.Namespace, s.Cell)] {
+		if !canPromote(s, held) {
 			continue
 		}
 		if best < 0 || newerApplied(s, (*standbys)[best]) {
@@ -218,6 +222,11 @@ func takePromotionSource(standbys *[]MemberBinding, held map[string]bool) *Membe
 	chosen := (*standbys)[best]
 	*standbys = append((*standbys)[:best], (*standbys)[best+1:]...)
 	return &chosen
+}
+
+// canPromote reports whether the standby s can take a slot now.
+func canPromote(s MemberBinding, held map[string]bool) bool {
+	return s.Applied && s.Ready && !s.Stale && !s.Draining && !held[memberKey(s.Namespace, s.Cell)]
 }
 
 // newerApplied reports whether a should be promoted before b: a newer
@@ -279,11 +288,11 @@ func TenantDrainsFromCell(status *v1alpha1.TenantStatus, namespace, name string)
 }
 
 // replacementExists reports whether a stale slot holder has a replacement:
-// an applied standby that is not stale and not draining, or a candidate of
-// the selection rule. It changes nothing.
+// a standby that canPromote accepts, or a candidate of the selection rule. It
+// changes nothing.
 func replacementExists(in Inputs, tenant *v1alpha1.Tenant, standbys []MemberBinding, held map[string]bool) bool {
 	for _, s := range standbys {
-		if s.Applied && !s.Stale && !s.Draining && !held[memberKey(s.Namespace, s.Cell)] {
+		if canPromote(s, held) {
 			return true
 		}
 	}
@@ -401,6 +410,7 @@ func newMember(in Inputs, tenant *v1alpha1.Tenant, cell CellCandidate, role stri
 		Role:       role,
 		Instance:   cell.Instance,
 		Applied:    containsString(cell.AppliedTenants, tenant.Name),
+		Ready:      cell.CellReady,
 		LastSeenAt: cell.MiteLastSeen,
 		Stale:      !cellKeepsTenant(in, tenant, cell),
 	}
@@ -416,7 +426,7 @@ func newMember(in Inputs, tenant *v1alpha1.Tenant, cell CellCandidate, role stri
 }
 
 // promotionCellForSlotZero answers the cell a standby holds that should
-// take slot 0, and nil when no applied standby exists. The slot then
+// take slot 0, and nil when no ready and applied standby exists. The slot then
 // takes the existing move path, which selects a fresh candidate cell.
 //
 // A newer applied time means a fresher folder, so a promoted standby
@@ -431,7 +441,7 @@ func promotionCellForSlotZero(in Inputs, tenant *v1alpha1.Tenant, status *v1alph
 		return nil
 	}
 	cell, found := lookupCell(in.Cells, chosen.Cell, chosen.Namespace)
-	if !found || !cell.CellReady {
+	if !found {
 		return nil
 	}
 	return &cell

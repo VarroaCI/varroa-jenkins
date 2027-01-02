@@ -2991,6 +2991,14 @@ func (r *Reconciler) reconcileController(ctx context.Context, cr *v1alpha1.Contr
 				Message: "controller is stopped (spec.powerState=Stopped)",
 			})
 		}
+		// Nothing wakes a stopped cell, so its tenants cannot wait for it. The
+		// cell reports its lost pod and its unready period here, as it does
+		// after any other pod loss. A hibernated cell keeps both, because a
+		// trigger wakes it.
+		if isCellController(cr) {
+			r.updateCellInstance(ctx, cr)
+			r.evaluateCellReadiness(ctx, cr, time.Now())
+		}
 		r.deleteWakeSlice(ctx, cr, logger)
 		return nil
 	}
@@ -3060,6 +3068,13 @@ func (r *Reconciler) reconcileController(ctx context.Context, cr *v1alpha1.Contr
 			Reason:  "PoweredOn",
 			Message: "controller is powering on",
 		})
+		// The stopped time must not count against the new pod, or the roll
+		// rule deletes that pod before it can start. evacuate stays until the
+		// cell is ready.
+		if isCellController(cr) && cr.Status.Cell != nil && cr.Status.Cell.UnreadySince != nil {
+			now := metav1.Now()
+			cr.Status.Cell.UnreadySince = &now
+		}
 		return nil
 	}
 	// Leaving Hibernated: transition to Pending (re-provision path) and clear
