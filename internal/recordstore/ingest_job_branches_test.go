@@ -312,3 +312,33 @@ func TestPurgeTenantJobBranchesDeletesTheTenantRows(t *testing.T) {
 		t.Fatalf("rows = %d after the purge, want 0", n)
 	}
 }
+
+// TestApplyJobBranchesScanOutsideTheActivityPartitions checks failed scans whose
+// ends are in months with no activity partition. One delivery stores each project,
+// and the event of each scan in the activity window.
+func TestApplyJobBranchesScanOutsideTheActivityPartitions(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	now := time.Now().UTC()
+	scans := map[string]int{"a": -7, "b": -9, "expired": -20}
+	projects := make([]JobBranchProjectInput, 0, len(scans))
+	for name, months := range scans {
+		project := oneBranchProject("acme/" + name)
+		project.LastScan = &BranchScanInput{ScanID: "scan-" + name, State: "failed", Result: "FAILURE",
+			EndedAt: now.AddDate(0, months, 0).Format(time.RFC3339)}
+		projects = append(projects, project)
+	}
+	g := NewIngester(pool, nil, nil)
+	g.SetActivityRetention(365 * 24 * time.Hour)
+	if _, err := g.Apply(context.Background(), newJobBranchesEnvelope(t, "cell-a", now, JobBranchesPayload{Projects: projects})); err != nil {
+		t.Fatalf("apply job.branches: %v", err)
+	}
+	var events int
+	if err := db.QueryRow(`SELECT count(*) FROM varroa.activity WHERE type = 'pipeline.branch_scan_failed'`).Scan(&events); err != nil {
+		t.Fatalf("count scan events: %v", err)
+	}
+	if got := countJobBranchRows(t, db); got != 3 || events != 2 {
+		t.Fatalf("%d project rows and %d events, want 3 and 2", got, events)
+	}
+}

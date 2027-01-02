@@ -40,7 +40,7 @@ script { echo varroa.agentTask(task: 'review').state }
 | `wait` | `true` | The step waits for the end. With `false`, it [continues after the start](#continue-while-the-task-runs). |
 | `propagate` | `true` | A task run that does not complete [fails the step](#know-the-end-states). |
 
-The step refuses each other argument. Varroa takes the revision from the build, and the task names
+Varroa takes the revision from the build, and the task names
 its credentials. Put no secret value into `inputs`: each reader of the task run sees it.
 
 Each call in `parallel` and each try of `retry` starts its own task run.
@@ -52,11 +52,9 @@ is busy, the step waits:
 
 - 60 seconds after a skip for `concurrency` or `sandbox_unavailable`, it makes a new attempt. The build
   log shows each one.
-- After 10 attempts in about ten minutes, the start is `skipped`. Each new call of the step can make
-  up to 10 attempts.
-- A build has at most 200 attempts. The next one fails the step with `CAPPED`.
+- After 10 attempts of one step call, the start is `skipped`.
+- A build has at most 200 attempts. The next one fails with `CAPPED`.
 - Builds that wait have no order.
-- An abort ends the wait.
 - `wait: false` and each other skip reason give no new attempt.
 
 ## Continue while the task runs
@@ -73,9 +71,7 @@ echo "Verdict: ${review.join().result?.verdict}"
 - A started task run outlives its build, also after an abort, unless a join takes effect. The ended
   build page shows it below its stage or in **Tasks outside a stage**, and counts the live ones.
 - An abort or a `timeout` in `join()` cancels the task run only after the join took effect.
-- `join()` has no `propagate` argument. It fails when the task run does not complete. A script can wrap
-  it in `catchError`.
-- One task run takes at most 16 joins.
+- `join()` has no `propagate` argument. A script can wrap it in `catchError`.
 
 ## Read the handle
 
@@ -176,8 +172,6 @@ of that branch starts the task only as a [follow-up](../agents/agent-task-pull-r
 
 ### A release phase
 
-A person approves the release notes.
-
 ```groovy
 def notes = varroa.agentTask(task: 'release-notes', inputs: [version: params.VERSION])
 input message: "Publish ${params.VERSION}?\n${notes.result?.summary}"
@@ -198,19 +192,19 @@ parallel updates
 
 | Cause in the build log | What to do |
 |---|---|
-| Agent tasks are off | Ask the administrator to set `agentTasks.enabled`. |
+| Agent tasks are off | The administrator sets `agentTasks.enabled`. |
 | No run id | Start the job through Varroa on a cell. |
 | Durability | Set it to `MAX_SURVIVABILITY`. |
 | `state-dropped` | The build read a secrets engine value. Start the task earlier, or in another build. |
 | `state-cap` | Make the build state smaller. |
 | `foreign-run` | Another cell owns the build. Read it there. |
 | `TASK_NOT_AVAILABLE` | Check the name, the state, and the `jobs` list of the task. Ask the owner of a task in another Tenant for an export. |
-| `FORK` | Start the task from a branch of the repository, not of a fork. |
+| `FORK` | Start the task from a branch of the repository. |
 | `BUILD_CLASS_UNKNOWN` | Varroa cannot prove the [source of the build](#the-source-of-the-build). |
 | `FOLLOW_UP_NOT_ALLOWED` | Add the cause `pipeline` to the task follow-ups, or use another branch. |
 | `NOT_CORE` | Move the Tenant to a core cluster cell. |
 | `CAPPED` | The build has 200 attempts, or the task run has 16 joins. Use a new build. |
-| `NOT_READY` for two minutes | The record store did not get the build state that a start needs. A slow save or checkpoint on the cell uses the same time. Start the build again. |
+| `NOT_READY` or `UNAVAILABLE` for two minutes | The limit covers a whole start or first `join()`, also a slow save or checkpoint on the cell. Start the build again. `NOT_READY`: the recorder cannot serve the step yet: the build state is not stored, or another cell instance owns the build. `UNAVAILABLE`: the recorder is away, or the gateway is at its limit. While the step polls, only a continuous `NOT_READY` has this limit, and `UNAVAILABLE` keeps it polling. The task run end or a permanent refusal still ends the wait. |
 
 ### The source of the build
 

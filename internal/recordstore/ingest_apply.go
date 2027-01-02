@@ -216,6 +216,8 @@ type Ingester struct {
 	stateDeleter  ObjectDeleter
 	notifier      *RunNotifier
 	activityPub   *activity.Publisher
+	// activityRetention is the activity window. Zero sets no lower bound.
+	activityRetention time.Duration
 
 	// webhookDashboardURL is the dashboard base URL a webhook payload's
 	// url field prefixes. webhookNudge wakes the dispatcher after a
@@ -296,6 +298,13 @@ func (g *Ingester) SetActivityPublisher(p *activity.Publisher) {
 	g.activityPub = p
 }
 
+// SetActivityRetention sets the activity window. The ingest writes no activity
+// row that is older. An Ingester built with no call to this method has no such
+// bound.
+func (g *Ingester) SetActivityRetention(d time.Duration) {
+	g.activityRetention = d
+}
+
 // ActivityPublisher returns the publisher that SetActivityPublisher set.
 func (g *Ingester) ActivityPublisher() *activity.Publisher {
 	return g.activityPub
@@ -348,7 +357,30 @@ func (g *Ingester) Apply(ctx context.Context, env IngestEnvelope) (ApplyResult, 
 // with no cell role sends before the operator announces that pod writes
 // nothing and answers ErrAwaitingAnnounce (awaitingAnnounceSQL). With
 // waitAnnounce false, the same event takes the rule of any other sender.
+//
+// The time of an activity row comes from the sender, so it can be in a month
+// with no activity partition. The failed transaction wrote nothing.
+// ApplyDelivery then makes that partition and applies the event again. One
+// delivery makes at most activityPartitionsPerDelivery partitions, and the next
+// delivery continues.
 func (g *Ingester) ApplyDelivery(ctx context.Context, env IngestEnvelope, waitAnnounce bool) (ApplyResult, error) {
+	for made := 0; ; made++ {
+		result, err := g.applyDelivery(ctx, env, waitAnnounce)
+		var missing *noActivityPartitionError
+		if !errors.As(err, &missing) || made == activityPartitionsPerDelivery {
+			return result, err
+		}
+		if err := ensureActivityPartitionForTime(ctx, g.pool, missing.ts); err != nil {
+			return ApplyResult{}, err
+		}
+	}
+}
+
+// activityPartitionsPerDelivery bounds the partitions that one delivery of a
+// build envelope makes.
+const activityPartitionsPerDelivery = 4
+
+func (g *Ingester) applyDelivery(ctx context.Context, env IngestEnvelope, waitAnnounce bool) (ApplyResult, error) {
 	if !IsKnownKind(env.Kind) {
 		return ApplyResult{}, fmt.Errorf("%w: %s", ErrUnknownKind, env.Kind)
 	}
@@ -848,9 +880,24 @@ func (g *Ingester) applyCompletionOutcome(ctx context.Context, tx pgx.Tx, intent
 	}
 	res.webhookEnqueued = enqueued
 	if isBuildFailure(*payload.Result) {
-		return insertActivityForPublish(ctx, tx, buildFailedEvent(intent, payload, env), &res.activity)
+		return g.insertSenderActivity(ctx, tx, buildFailedEvent(intent, payload, env), &res.activity)
 	}
 	return nil
+}
+
+// insertSenderActivity writes the activity row of an ingested event whose time
+// comes from the sender. It writes no row for a time older than the activity
+// retention, or in a month after the ones that EnsurePartitions makes. So a wrong
+// clock makes no partition that the retention round does not make itself.
+func (g *Ingester) insertSenderActivity(ctx context.Context, tx pgx.Tx, e activity.Event, out *activityOutbox) error {
+	now := time.Now().UTC()
+	expired := g.activityRetention > 0 && now.Sub(e.Timestamp) > g.activityRetention
+	if expired || !e.Timestamp.Before(partitionWindowEnd(now)) {
+		g.logger.Warn("activity event with a time outside the activity window not stored",
+			"type", e.Type, "tenant", e.Tenant, "itemPath", e.ItemPath, "timestamp", e.Timestamp)
+		return nil
+	}
+	return insertActivityForPublish(ctx, tx, e, out)
 }
 
 // readRunStateFiles reads the run's mesh file list inside tx for the

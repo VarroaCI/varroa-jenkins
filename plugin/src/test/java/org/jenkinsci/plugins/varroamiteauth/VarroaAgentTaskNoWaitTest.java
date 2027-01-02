@@ -119,7 +119,8 @@ public class VarroaAgentTaskNoWaitTest {
             TaskStepHarness.await("poll", () -> !harness.statuses().isEmpty());
             run.getExecutor().interrupt();
             j.assertBuildStatus(Result.ABORTED, j.waitForCompletion(run));
-            j.assertLogContains("NOT_WAITED", run);
+            j.assertLogContains(TaskStepHarness.NOT_CANCELLED, run);
+            j.assertLogNotContains("NOT_WAITED", run);
             assertEquals(0, VarroaTaskWaitAction.entries(run).size());
         });
         assertEquals(1, harness.cancels().size());

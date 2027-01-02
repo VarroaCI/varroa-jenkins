@@ -32,6 +32,7 @@ type activityOutbox struct {
 // own activity row uses this helper. The timestamp is truncated to the
 // microsecond that the table stores, so the event key of a re-ingested copy
 // matches the key of the row. A duplicate writes nothing and queues nothing.
+// A time with no partition gives a noActivityPartitionError.
 func insertActivityForPublish(ctx context.Context, db activityExecer, e activity.Event, out *activityOutbox) error {
 	e.Timestamp = e.Timestamp.UTC().Truncate(time.Microsecond)
 	e.Normalize()
@@ -54,6 +55,9 @@ func insertActivityForPublish(ctx context.Context, db activityExecer, e activity
 	).Scan(&key)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
+	}
+	if isNoActivityPartition(err) {
+		err = &noActivityPartitionError{ts: e.Timestamp, err: err}
 	}
 	if err != nil {
 		return fmt.Errorf("insert activity row: %w", err)

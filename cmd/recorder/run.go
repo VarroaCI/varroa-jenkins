@@ -339,6 +339,7 @@ func run(ctx context.Context, cfg Config) error {
 	}
 
 	ingester := recordstore.NewIngester(pool, busConn, logger)
+	ingester.SetActivityRetention(cfg.RetentionActivity)
 	metrics, err := recordstore.NewIngestMetrics(mp, busConn, bus.BuildsStreamName, recordstore.RecorderConsumerName)
 	if err != nil {
 		return fmt.Errorf("register ingest metrics: %w", err)

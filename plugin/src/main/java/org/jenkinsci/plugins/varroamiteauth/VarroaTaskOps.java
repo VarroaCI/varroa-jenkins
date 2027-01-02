@@ -26,6 +26,8 @@ final class VarroaTaskOps {
     /** The reason that says that the ledger ended the run of the build. */
     static final String REASON_RUN_ENDED = "RUN_ENDED";
     static final String REASON_NOT_READY = "NOT_READY";
+    /** The reason that says that a stop cancels no task run, because the step does not wait for it. */
+    private static final String REASON_NOT_WAITED = "NOT_WAITED";
     private static final String REASON_INTERNAL = "INTERNAL";
     /** The first part of the reason for a status with which the mite itself refuses a request. */
     private static final String REASON_STATUS = "HTTP ";
@@ -43,7 +45,7 @@ final class VarroaTaskOps {
 
     /** The permanent reasons that end a cancel: the step has no wait and no right that a repeat can use. */
     private static final Set<String> ENDS_CANCEL =
-            Set.of("NOT_WAITED", REASON_RUN_ENDED, "NOT_OWNER", "NOT_FOUND", "NOT_CORE");
+            Set.of(REASON_NOT_WAITED, REASON_RUN_ENDED, "NOT_OWNER", "NOT_FOUND", "NOT_CORE");
 
     /** The causes of a skipped start that can end with no change of the task. */
     private static final Set<String> BUSY = Set.of("concurrency", "sandbox_unavailable");
@@ -277,6 +279,16 @@ final class VarroaTaskOps {
             next += " " + earlierRecorder("<tenant>/<task>");
         }
         return next.isEmpty() ? reply.describe() : sentence(reply.describe()) + " " + next;
+    }
+
+    /**
+     * The text of a stop whose cancel the recorder refused. {@code NOT_WAITED} says nothing about the end of the
+     * task run: another stop can have its cancel already, and a pending start can still fail.
+     */
+    static String stopText(Run<?, ?> run, TaskReply reply) {
+        return REASON_NOT_WAITED.equals(reply.reason)
+                ? "this stop does not cancel the task run, because the step does not wait for it."
+                : refusalText(run, reply);
     }
 
     /** The text of an admission that failed. */

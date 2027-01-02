@@ -17,6 +17,12 @@ import (
 // install.
 const partitionWindowMonths = 4
 
+// partitionWindowEnd returns the end of the newest month that EnsurePartitions
+// makes at now.
+func partitionWindowEnd(now time.Time) time.Time {
+	return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, partitionWindowMonths-1, 0)
+}
+
 // EnsurePartitions creates the "runs" and "log_chunks" partitions for the
 // previous month, the current month, and the next two months, computed
 // from now. It is idempotent: CREATE TABLE IF NOT EXISTS skips a month a

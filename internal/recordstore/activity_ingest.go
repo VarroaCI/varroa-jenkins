@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -75,3 +76,14 @@ func isNoActivityPartition(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == activityNoPartitionCode
 }
+
+// noActivityPartitionError is the error of an activity insert whose time ts no
+// partition covers.
+type noActivityPartitionError struct {
+	ts  time.Time
+	err error
+}
+
+func (e *noActivityPartitionError) Error() string { return e.err.Error() }
+
+func (e *noActivityPartitionError) Unwrap() error { return e.err }

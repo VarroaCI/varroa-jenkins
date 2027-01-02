@@ -91,7 +91,7 @@ func (g *Ingester) applyJobBranches(ctx context.Context, env IngestEnvelope) (Ap
 		// A second attempt starts with an empty outbox, because the
 		// rollback of the first one removed its activity rows.
 		out = activityOutbox{}
-		return applyJobBranchesTx(ctx, tx, env, payload, rows, &out, now)
+		return g.applyJobBranchesTx(ctx, tx, env, payload, rows, &out, now)
 	})
 	if err != nil {
 		return ApplyResult{}, err
@@ -108,7 +108,7 @@ func (g *Ingester) applyJobBranches(ctx context.Context, env IngestEnvelope) (Ap
 // for job.schedules, and a stored watermark past that limit is replaced.
 // Each project write goes through rows. It holds the scan failure event too,
 // so a refused project stores no event and queues none.
-func applyJobBranchesTx(ctx context.Context, tx pgx.Tx, env IngestEnvelope, payload JobBranchesPayload, rows *inventoryRowWriter, out *activityOutbox, now time.Time) (ApplyResult, error) {
+func (g *Ingester) applyJobBranchesTx(ctx context.Context, tx pgx.Tx, env IngestEnvelope, payload JobBranchesPayload, rows *inventoryRowWriter, out *activityOutbox, now time.Time) (ApplyResult, error) {
 	ceiling := now.Add(jobInventoryMaxSkew)
 	if env.OccurredAt.After(ceiling) {
 		// The cell clock is ahead. The set changes no row, so the
@@ -177,7 +177,7 @@ func applyJobBranchesTx(ctx context.Context, tx pgx.Tx, env IngestEnvelope, payl
 		if err := rows.write(ctx, tx, id, func(rowTx pgx.Tx) error {
 			var rowOut activityOutbox
 			if project.LastScan != nil && isBranchScanFailure(project.LastScan) {
-				if err := recordBranchScanFailure(ctx, rowTx, env, project, &rowOut); err != nil {
+				if err := g.recordBranchScanFailure(ctx, rowTx, env, project, &rowOut); err != nil {
 					return err
 				}
 			}

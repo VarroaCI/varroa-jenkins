@@ -707,7 +707,7 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
             }
             end(EntryFact.CANCEL_ANSWERED, () -> {
                 if (reply.kind != Kind.ANSWER) {
-                    print(VarroaTaskOps.refusalText(run, reply));
+                    print(VarroaTaskOps.stopText(run, reply));
                 }
                 getContext().onFailure(interruption());
             });
