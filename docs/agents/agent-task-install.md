@@ -197,10 +197,14 @@ chart sets it in place of the default limit. It does not change
 `auth.dashboardUrl` must use `https` and the default port 443. A sandbox calls
 Varroa on that address.
 
-When you turn on agent tasks, a BFF pod can restart, usually one time. The pod can
-start before NATS loads its new grants. The log then shows
-`failed to ensure the agent task start stream`. The gateway and the recorder also
-restart, because the chart changes their environment.
+When you turn on agent tasks, a BFF pod can start before NATS loads its new grants. The
+pod tries again, and the log shows
+`the agent task start stream is not ready; trying again`. When a try succeeds, the same
+pod continues its start. The BFF plans new tries for 90 seconds after the first try
+starts. The last try can start a little later, and it can take some seconds more. When
+that try fails too, the pod restarts. A later start succeeds when the grants are loaded.
+The gateway and the recorder restart when you turn on agent tasks, because the chart
+changes their environment.
 
 The operator tells each connected cell that the feature is on or off. After a change, a
 cell gets the new value in its first reconcile, also when the cell has a held change. The

@@ -89,6 +89,23 @@ public class VarroaAgentTaskJoinStopTest {
         assertEquals(1, harness.cancels().size());
     }
 
+    /** A person aborts the build before the join takes effect. The log says that the stop cancels no task run. */
+    @Test
+    public void joinStopBeforeItTakesEffect() throws Throwable {
+        harness.onStatus = body -> TaskStepHarness.reason("NOT_READY");
+        harness.onCancel = body -> TaskStepHarness.reason("NOT_WAITED");
+        then(j -> {
+            WorkflowRun run = TaskStepHarness.build(j, "alpha", JOIN);
+            TaskStepHarness.await("join", () -> !harness.joins().isEmpty());
+            run.getExecutor().interrupt();
+            j.assertBuildStatus(Result.ABORTED, j.waitForCompletion(run));
+            j.assertLogContains(TaskStepHarness.NOT_CANCELLED, run);
+            j.assertLogNotContains("NOT_WAITED", run);
+            assertEquals(0, VarroaTaskWaitAction.entries(run).size());
+        });
+        assertCancels(joinId());
+    }
+
     /** A person aborts the build after the join took effect. A lost reply repeats the same cancel. */
     @Test
     public void joinStopAfterItTookEffect() throws Throwable {

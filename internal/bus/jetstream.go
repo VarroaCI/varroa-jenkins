@@ -2,6 +2,7 @@ package bus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -63,14 +64,19 @@ func BuildsStreamConfig(name string, replicas ...int) *nats.StreamConfig {
 }
 
 // EnsureStream creates the stream if it does not already exist, or updates
-// an existing stream's subjects if they differ.
+// an existing stream's subjects if they differ. When the update finds no
+// stream, the create is the call that failed, so the error is the one of the
+// create.
 func (c *Conn) EnsureStream(cfg *nats.StreamConfig) error {
-	_, err := c.js.AddStream(cfg)
-	if err == nil {
+	_, createErr := c.js.AddStream(cfg)
+	if createErr == nil {
 		return nil
 	}
 	// If the stream already exists, try updating it.
-	_, err = c.js.UpdateStream(cfg)
+	_, err := c.js.UpdateStream(cfg)
+	if errors.Is(err, nats.ErrStreamNotFound) {
+		err = createErr
+	}
 	if err != nil {
 		return fmt.Errorf("ensure stream %s: %w", cfg.Name, err)
 	}

@@ -355,7 +355,9 @@ func main() {
 	}
 	agentTasksOn := os.Getenv("VARROA_AGENT_TASKS") == "1"
 	if agentTasksOn {
-		if err := busConn.EnsureStream(startreq.StreamConfig(busConn.Replicas())); err != nil {
+		if err := retryNoReply(ctx, "the agent task start stream", func() error {
+			return busConn.EnsureStream(startreq.StreamConfig(busConn.Replicas()))
+		}, grantWait, grantPause, logger); err != nil {
 			logger.Error("failed to ensure the agent task start stream", "error", err)
 			os.Exit(1)
 		}
@@ -1118,13 +1120,15 @@ func main() {
 	var oauthSrv *oauthserver.Server
 	var oauthVerifier *oauthserver.Verifier
 	if oauthOn {
-		oauthStore, err := openOAuthStore(ctx, func() (*oauthstore.Store, error) {
-			return oauthstore.New(busConn, oauthstore.Config{
+		var oauthStore *oauthstore.Store
+		err := retryNoReply(ctx, "the MCP OAuth store", func() (err error) {
+			oauthStore, err = oauthstore.New(busConn, oauthstore.Config{
 				RefreshIdleTTL: oauthCfg.RefreshIdleTTL,
 				MaxPending:     oauthCfg.DCRMaxPending,
 				Logger:         logger,
 			})
-		}, oauthStoreWait, oauthStorePause, logger)
+			return err
+		}, grantWait, grantPause, logger)
 		if err != nil {
 			logger.Error("failed to open the MCP OAuth store", "error", err)
 			os.Exit(1)

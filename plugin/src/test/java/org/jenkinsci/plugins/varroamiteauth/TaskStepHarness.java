@@ -69,6 +69,9 @@ public final class TaskStepHarness {
     /** Gives a script the handle {@code h} of {@link #STARTED_STEP}. */
     static final String HANDLE = "def h = new varroa.VarroaTaskHandle([stepId: '" + STARTED_STEP + "', attempt: 1], this)\n";
 
+    /** The log line of a stop that cancels no task run. */
+    static final String NOT_CANCELLED = "this stop does not cancel the task run, because the step does not wait for it.";
+
     private static final String STEP_ID = "018f2a00-0000-4000-8000-00000000cccc";
     private static final String JOIN_ID = "018f2a00-0000-4000-8000-00000000dddd";
     private static final Path CONTRACT = Path.of("..", "internal", "recordstore", "testdata", "agenttask_step");

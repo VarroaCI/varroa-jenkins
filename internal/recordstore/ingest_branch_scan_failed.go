@@ -28,7 +28,7 @@ func isBranchScanFailure(scan *BranchScanInput) bool {
 // failed scan the store has not recorded yet. The stored scan id names the
 // last scan that the row holds, so a repeat envelope with the same scan adds
 // no event.
-func recordBranchScanFailure(ctx context.Context, tx pgx.Tx, env IngestEnvelope, project JobBranchProjectInput,
+func (g *Ingester) recordBranchScanFailure(ctx context.Context, tx pgx.Tx, env IngestEnvelope, project JobBranchProjectInput,
 	out *activityOutbox) error {
 	scan := project.LastScan
 	var storedID, storedState *string
@@ -72,5 +72,5 @@ func recordBranchScanFailure(ctx context.Context, tx pgx.Tx, env IngestEnvelope,
 	if scan.Message != "" {
 		ev.Message += ": " + scan.Message
 	}
-	return insertActivityForPublish(ctx, tx, ev, out)
+	return g.insertSenderActivity(ctx, tx, ev, out)
 }
